@@ -1,0 +1,514 @@
+// Package mux is the Homereach stream multiplexer (SPEC.md §5): 12-byte frames, per-stream credit flow control.
+package mux
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sync"
+	"time"
+)
+
+// ALPN identifies a device control session.
+const ALPN = "homereach/1"
+
+const (
+	frameVer = 1
+
+	tData   = 0
+	tWindow = 1
+	tPing   = 2
+	tGoAway = 3
+	tHello  = 4
+	tOpen   = 5
+	tCtrl   = 6
+
+	fAck = 0x1
+	fFin = 0x2
+	fRst = 0x4
+
+	maxCtlPayload = 64 << 10
+	pingEvery     = 30 * time.Second
+	deadAfter     = 90 * time.Second
+)
+
+// GOAWAY codes.
+const (
+	GoNormal       = 0
+	GoProtocol     = 1
+	GoUnauthorized = 2
+	GoReplaced     = 3
+	GoInternal     = 4
+)
+
+var (
+	errProtocol = errors.New("protocol error")
+	errReset    = errors.New("stream reset")
+	errClosed   = errors.New("closed")
+	errTooMany  = errors.New("too many streams")
+)
+
+// GoAwayError is returned when the peer ends the session.
+type GoAwayError struct{ Code uint32 }
+
+func (e GoAwayError) Error() string { return fmt.Sprintf("goaway %d", e.Code) }
+
+type Hello struct {
+	Window     uint32 `json:"window"`
+	MaxStreams uint32 `json:"max_streams"`
+	MaxFrame   uint32 `json:"max_frame"`
+	TLS        string `json:"tls,omitempty"`
+	Pair       string `json:"pair,omitempty"`
+	SW         string `json:"sw,omitempty"`
+	Hostname   string `json:"hostname,omitempty"`
+}
+
+type header struct {
+	typ            uint8
+	flags          uint16
+	stream, length uint32
+}
+
+func writeFrame(w io.Writer, typ uint8, flags uint16, stream, length uint32, payload []byte) error {
+	b := make([]byte, 12+len(payload))
+	b[0], b[1] = frameVer, typ
+	binary.BigEndian.PutUint16(b[2:], flags)
+	binary.BigEndian.PutUint32(b[4:], stream)
+	binary.BigEndian.PutUint32(b[8:], length)
+	copy(b[12:], payload)
+	_, err := w.Write(b)
+	return err
+}
+
+func readHeader(r io.Reader) (header, error) {
+	var b [12]byte
+	if _, err := io.ReadFull(r, b[:]); err != nil {
+		return header{}, err
+	}
+	if b[0] != frameVer {
+		return header{}, errProtocol
+	}
+	return header{b[1], binary.BigEndian.Uint16(b[2:]), binary.BigEndian.Uint32(b[4:]), binary.BigEndian.Uint32(b[8:])}, nil
+}
+
+func hasPayload(typ uint8) bool { return typ == tData || typ == tHello || typ == tOpen || typ == tCtrl }
+
+func WriteHello(w io.Writer, h Hello) error {
+	p, _ := json.Marshal(h)
+	return writeFrame(w, tHello, 0, 0, uint32(len(p)), p)
+}
+
+// WriteGoAway refuses a connection before a session exists.
+func WriteGoAway(w io.Writer, code uint32) error { return writeFrame(w, tGoAway, 0, 0, code, nil) }
+
+func ReadHello(r io.Reader) (Hello, error) {
+	var h Hello
+	hd, err := readHeader(r)
+	if err != nil {
+		return h, err
+	}
+	if hd.typ == tGoAway {
+		return h, GoAwayError{hd.length}
+	}
+	if hd.typ != tHello || hd.stream != 0 || hd.length > maxCtlPayload {
+		return h, errProtocol
+	}
+	p := make([]byte, hd.length)
+	if _, err := io.ReadFull(r, p); err != nil {
+		return h, err
+	}
+	if err := json.Unmarshal(p, &h); err != nil || h.Window == 0 || h.MaxStreams == 0 || h.MaxFrame == 0 {
+		return h, errProtocol
+	}
+	return h, nil
+}
+
+// Session is one device ↔ relay connection. On the device side it is also a net.Listener of incoming streams.
+type Session struct {
+	conn        net.Conn
+	local, peer Hello
+	onCtrl      func(*Session, []byte)
+	accept      chan *Stream // nil on the relay side: only the relay opens streams
+
+	wmu     sync.Mutex
+	mu      sync.Mutex
+	streams map[uint32]*Stream // nil once closed
+	nextID  uint32
+	err     error
+
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+// NewSession starts a session after both HELLOs were exchanged. acceptStreams is true on the device side.
+func NewSession(conn net.Conn, local, peer Hello, acceptStreams bool, onCtrl func(*Session, []byte)) *Session {
+	s := &Session{conn: conn, local: local, peer: peer, onCtrl: onCtrl, streams: map[uint32]*Stream{}, done: make(chan struct{})}
+	if acceptStreams {
+		s.accept = make(chan *Stream, local.MaxStreams)
+	}
+	go s.readLoop()
+	go s.pingLoop()
+	return s
+}
+
+func (s *Session) Done() <-chan struct{} { return s.done }
+
+func (s *Session) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+func (s *Session) Close() error {
+	s.close(errClosed)
+	return nil
+}
+
+func (s *Session) GoAway(code uint32) {
+	s.write(tGoAway, 0, 0, code, nil)
+	s.close(fmt.Errorf("sent goaway %d", code))
+}
+
+func (s *Session) WriteCtrl(p []byte) error { return s.write(tCtrl, 0, 0, uint32(len(p)), p) }
+
+// Accept returns the next stream the relay opened (device side).
+func (s *Session) Accept() (net.Conn, error) {
+	if s.accept == nil {
+		return nil, errors.New("relay side never accepts streams")
+	}
+	select {
+	case st := <-s.accept:
+		return st, nil
+	case <-s.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (s *Session) Addr() net.Addr { return addr("homereach") }
+
+func (s *Session) write(typ uint8, flags uint16, stream, length uint32, payload []byte) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return writeFrame(s.conn, typ, flags, stream, length, payload)
+}
+
+func (s *Session) close(err error) {
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		streams := s.streams
+		s.streams = nil
+		s.err = err
+		s.mu.Unlock()
+		s.conn.Close()
+		close(s.done)
+		for _, st := range streams {
+			st.kill()
+		}
+	})
+}
+
+func (s *Session) pingLoop() {
+	t := time.NewTicker(pingEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-t.C:
+			if err := s.write(tPing, 0, 0, uint32(time.Now().Unix()), nil); err != nil {
+				s.close(err)
+				return
+			}
+		}
+	}
+}
+
+func (s *Session) readLoop() {
+	err := s.readFrames()
+	if errors.Is(err, errProtocol) {
+		s.write(tGoAway, 0, 0, GoProtocol, nil)
+	}
+	s.close(err)
+}
+
+func (s *Session) readFrames() error {
+	for {
+		s.conn.SetReadDeadline(time.Now().Add(deadAfter))
+		h, err := readHeader(s.conn)
+		if err != nil {
+			return err
+		}
+		var p []byte
+		if hasPayload(h.typ) {
+			limit := uint32(maxCtlPayload)
+			if h.typ == tData {
+				limit = s.local.MaxFrame
+			}
+			if h.length > limit {
+				return errProtocol
+			}
+			p = make([]byte, h.length)
+			if _, err := io.ReadFull(s.conn, p); err != nil {
+				return err
+			}
+		}
+		switch h.typ {
+		case tData:
+			if st := s.get(h.stream); st != nil { // unknown stream: late frame after a reset, drop it
+				if err := st.recv(p, h.flags); err != nil {
+					return err
+				}
+			}
+		case tWindow:
+			if st := s.get(h.stream); st != nil {
+				st.addCredit(h.length)
+			}
+		case tPing:
+			if h.flags&fAck == 0 {
+				if err := s.write(tPing, fAck, 0, h.length, nil); err != nil {
+					return err
+				}
+			}
+		case tGoAway:
+			return GoAwayError{h.length}
+		case tOpen:
+			if err := s.onOpen(h.stream, p); err != nil {
+				return err
+			}
+		case tCtrl:
+			if s.onCtrl != nil {
+				go s.onCtrl(s, p)
+			}
+		default:
+			return errProtocol
+		}
+	}
+}
+
+func (s *Session) get(id uint32) *Stream {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streams[id]
+}
+
+func (s *Session) remove(id uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.streams != nil {
+		delete(s.streams, id)
+	}
+}
+
+func (s *Session) onOpen(id uint32, meta []byte) error {
+	if s.accept == nil || id == 0 {
+		return errProtocol
+	}
+	s.mu.Lock()
+	_, dup := s.streams[id]
+	if s.streams == nil || dup || len(s.streams) >= int(s.local.MaxStreams) {
+		s.mu.Unlock()
+		return s.write(tData, fRst, id, 0, nil)
+	}
+	st := newStream(s, id, meta)
+	s.streams[id] = st
+	s.mu.Unlock()
+	select {
+	case s.accept <- st:
+		return nil
+	default: // nobody is accepting fast enough
+		s.remove(id)
+		return s.write(tData, fRst, id, 0, nil)
+	}
+}
+
+// Open starts a stream toward the device (relay side).
+func (s *Session) Open(meta []byte) (*Stream, error) {
+	s.mu.Lock()
+	if s.streams == nil {
+		s.mu.Unlock()
+		return nil, errClosed
+	}
+	if len(s.streams) >= int(s.peer.MaxStreams) {
+		s.mu.Unlock()
+		return nil, errTooMany
+	}
+	s.nextID++
+	st := newStream(s, s.nextID, meta)
+	s.streams[st.id] = st
+	s.mu.Unlock()
+	if err := s.write(tOpen, 0, st.id, uint32(len(meta)), meta); err != nil {
+		s.remove(st.id)
+		return nil, err
+	}
+	return st, nil
+}
+
+// Stream is one browser connection carried over a session. It implements net.Conn.
+type Stream struct {
+	s      *Session
+	id     uint32
+	remote string
+
+	mu                      sync.Mutex
+	cond                    *sync.Cond
+	buf                     []byte
+	recvAvail, sendCredit   uint32
+	finRecv, finSent, reset bool
+}
+
+func newStream(s *Session, id uint32, meta []byte) *Stream {
+	st := &Stream{s: s, id: id, recvAvail: s.local.Window, sendCredit: s.peer.Window, remote: "homereach"}
+	var m struct {
+		Remote string `json:"remote"`
+	}
+	if json.Unmarshal(meta, &m) == nil && m.Remote != "" {
+		st.remote = m.Remote
+	}
+	st.cond = sync.NewCond(&st.mu)
+	return st
+}
+
+func (st *Stream) recv(p []byte, flags uint16) error {
+	st.mu.Lock()
+	if flags&fRst != 0 {
+		st.reset = true
+		st.cond.Broadcast()
+		st.mu.Unlock()
+		st.s.remove(st.id)
+		return nil
+	}
+	if uint32(len(p)) > st.recvAvail {
+		st.mu.Unlock()
+		return errProtocol
+	}
+	st.recvAvail -= uint32(len(p))
+	st.buf = append(st.buf, p...)
+	if flags&fFin != 0 {
+		st.finRecv = true
+	}
+	done := st.finRecv && st.finSent
+	st.cond.Broadcast()
+	st.mu.Unlock()
+	if done {
+		st.s.remove(st.id)
+	}
+	return nil
+}
+
+func (st *Stream) addCredit(n uint32) {
+	st.mu.Lock()
+	st.sendCredit += n
+	st.cond.Broadcast()
+	st.mu.Unlock()
+}
+
+func (st *Stream) kill() {
+	st.mu.Lock()
+	st.reset = true
+	st.cond.Broadcast()
+	st.mu.Unlock()
+}
+
+func (st *Stream) Read(b []byte) (int, error) {
+	st.mu.Lock()
+	for len(st.buf) == 0 && !st.finRecv && !st.reset {
+		st.cond.Wait()
+	}
+	if len(st.buf) == 0 {
+		reset := st.reset
+		st.mu.Unlock()
+		if reset {
+			return 0, errReset
+		}
+		return 0, io.EOF
+	}
+	n := copy(b, st.buf)
+	st.buf = st.buf[n:]
+	st.recvAvail += uint32(n)
+	more := !st.finRecv
+	st.mu.Unlock()
+	if more {
+		st.s.write(tWindow, 0, st.id, uint32(n), nil)
+	}
+	return n, nil
+}
+
+func (st *Stream) Write(b []byte) (int, error) {
+	total := 0
+	for len(b) > 0 {
+		st.mu.Lock()
+		for st.sendCredit == 0 && !st.reset && !st.finSent {
+			st.cond.Wait()
+		}
+		if st.reset || st.finSent {
+			st.mu.Unlock()
+			return total, errClosed
+		}
+		n := min(uint32(len(b)), st.sendCredit, st.s.peer.MaxFrame)
+		st.sendCredit -= n
+		st.mu.Unlock()
+		if err := st.s.write(tData, 0, st.id, n, b[:n]); err != nil {
+			return total, err
+		}
+		total += int(n)
+		b = b[n:]
+	}
+	return total, nil
+}
+
+// CloseWrite sends FIN: no more data from this side.
+func (st *Stream) CloseWrite() error {
+	st.mu.Lock()
+	if st.finSent || st.reset {
+		st.mu.Unlock()
+		return nil
+	}
+	st.finSent = true
+	done := st.finRecv
+	st.cond.Broadcast()
+	st.mu.Unlock()
+	err := st.s.write(tData, fFin, st.id, 0, nil)
+	if done {
+		st.s.remove(st.id)
+	}
+	return err
+}
+
+// Close ends both directions: FIN if the peer already finished, RST otherwise.
+func (st *Stream) Close() error {
+	st.mu.Lock()
+	if st.reset || (st.finSent && st.finRecv) {
+		st.mu.Unlock()
+		return nil
+	}
+	graceful := st.finRecv
+	finSent := st.finSent
+	st.reset = true
+	st.cond.Broadcast()
+	st.mu.Unlock()
+	var err error
+	if !graceful {
+		err = st.s.write(tData, fRst, st.id, 0, nil)
+	} else if !finSent {
+		err = st.s.write(tData, fFin, st.id, 0, nil)
+	}
+	st.s.remove(st.id)
+	return err
+}
+
+type addr string
+
+func (a addr) Network() string { return "homereach" }
+func (a addr) String() string  { return string(a) }
+
+// RemoteAddr is the browser's address as reported by the relay in OPEN.
+func (st *Stream) RemoteAddr() net.Addr { return addr(st.remote) }
+func (st *Stream) LocalAddr() net.Addr  { return addr("homereach") }
+
+// shortcut: deadlines are ignored; add them if device-side servers need timeouts.
+func (st *Stream) SetDeadline(time.Time) error      { return nil }
+func (st *Stream) SetReadDeadline(time.Time) error  { return nil }
+func (st *Stream) SetWriteDeadline(time.Time) error { return nil }

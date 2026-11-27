@@ -1,0 +1,226 @@
+// Package agent is the device side of Homereach for desktops and hubs: it pairs with a relay,
+// keeps one session open, and serves a local HTTP target to browsers behind basic auth.
+package agent
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log"
+	"math/big"
+	mrand "math/rand/v2"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"homereach/mux"
+)
+
+type Config struct {
+	StateDir string // holds identity.pem, serve.pem and relay
+	Target   string // host:port of the local HTTP server to expose
+	Auth     string // "user:pass" for basic auth; required unless NoAuth
+	NoAuth   bool
+	PairURL  string // https://connect.D/pair/<token>, needed on first run only
+
+	Dial     string         // dial address override, default <relay host>:443
+	RelayCAs *x509.CertPool // nil = system roots
+	OnOnline func(hostname string)
+}
+
+// Run keeps the device online until ctx ends. It reconnects with backoff and stops only
+// on ctx cancellation or when the relay refuses the device.
+func Run(ctx context.Context, cfg Config) error {
+	if cfg.Target == "" {
+		return errors.New("no target")
+	}
+	user, pass, _ := strings.Cut(cfg.Auth, ":")
+	if !cfg.NoAuth && (user == "" || pass == "") {
+		return errors.New(`basic auth required: set "user:pass" or explicitly disable auth`)
+	}
+	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+		return err
+	}
+	host, token, err := relayHost(cfg)
+	if err != nil {
+		return err
+	}
+	ident, err := loadOrCreate(filepath.Join(cfg.StateDir, "identity.pem"), "")
+	if err != nil {
+		return err
+	}
+	handler := proxy(cfg.Target)
+	if !cfg.NoAuth {
+		handler = basicAuth(user, pass, handler)
+	}
+
+	backoff := time.Second
+	for {
+		connected, err := connectOnce(ctx, cfg, host, ident, handler, &token)
+		if ctx.Err() != nil {
+			return nil
+		}
+		var ga mux.GoAwayError
+		if errors.As(err, &ga) && ga.Code == mux.GoUnauthorized {
+			return errors.New("relay refused this device (not paired, or pairing token used/expired): pair again")
+		}
+		if connected {
+			backoff = time.Second
+		}
+		wait := time.Duration(float64(backoff) * (0.8 + 0.4*mrand.Float64()))
+		log.Printf("relay disconnected (%v), retrying in %s", err, wait.Round(time.Second))
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		backoff = min(backoff*2, 5*time.Minute)
+	}
+}
+
+func connectOnce(ctx context.Context, cfg Config, host string, ident tls.Certificate, handler http.Handler, token *string) (bool, error) {
+	addr := cfg.Dial
+	if addr == "" {
+		addr = net.JoinHostPort(host, "443")
+	}
+	d := tls.Dialer{Config: &tls.Config{ServerName: host, RootCAs: cfg.RelayCAs, Certificates: []tls.Certificate{ident}, NextProtos: []string{mux.ALPN}, MinVersion: tls.VersionTLS12}}
+	c, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false, err
+	}
+	local := mux.Hello{Window: 256 << 10, MaxStreams: 32, MaxFrame: 16 << 10, TLS: "device", Pair: *token, SW: "homereach-agent"}
+	c.SetDeadline(time.Now().Add(15 * time.Second))
+	if err := mux.WriteHello(c, local); err != nil {
+		c.Close()
+		return false, err
+	}
+	peer, err := mux.ReadHello(c)
+	if err != nil {
+		c.Close()
+		return false, err
+	}
+	c.SetDeadline(time.Time{})
+	*token = "" // the relay knows us now
+
+	// shortcut: self-signed serve cert, so browsers warn; switch to the CTRL "cert" flow once the relay does ACME (SPEC §6).
+	serve, err := loadOrCreate(filepath.Join(cfg.StateDir, "serve.pem"), peer.Hostname)
+	if err != nil {
+		c.Close()
+		return false, err
+	}
+	s := mux.NewSession(c.(*tls.Conn), local, peer, true, nil)
+	go func() {
+		select {
+		case <-ctx.Done():
+			s.Close()
+		case <-s.Done():
+		}
+	}()
+	if cfg.OnOnline != nil {
+		cfg.OnOnline(peer.Hostname)
+	}
+	srv := &http.Server{Handler: handler}
+	srv.Serve(tls.NewListener(s, &tls.Config{Certificates: []tls.Certificate{serve}, NextProtos: []string{"http/1.1"}}))
+	<-s.Done()
+	return true, s.Err()
+}
+
+// relayHost returns the relay control host and a pairing token (empty once paired).
+func relayHost(cfg Config) (string, string, error) {
+	path := filepath.Join(cfg.StateDir, "relay")
+	if cfg.PairURL == "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "", "", errors.New("not paired yet: provide a pairing URL")
+		}
+		return strings.TrimSpace(string(b)), "", nil
+	}
+	u, err := url.Parse(cfg.PairURL)
+	tok, ok := "", false
+	if err == nil {
+		tok, ok = strings.CutPrefix(u.Path, "/pair/")
+	}
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || !ok || tok == "" {
+		return "", "", fmt.Errorf("bad pairing URL %q, want https://connect.<domain>/pair/<token>", cfg.PairURL)
+	}
+	return u.Hostname(), tok, os.WriteFile(path, []byte(u.Hostname()+"\n"), 0o600)
+}
+
+func proxy(target string) http.Handler {
+	u := &url.URL{Scheme: "http", Host: target}
+	return &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+		pr.SetURL(u)
+		pr.SetXForwarded() // X-Forwarded-For carries the browser address the relay reported
+	}}
+}
+
+func basicAuth(user, pass string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		if !ok || subtle.ConstantTimeCompare([]byte(u), []byte(user)) != 1 || subtle.ConstantTimeCompare([]byte(p), []byte(pass)) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="homereach"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		r.Header.Del("Authorization") // don't leak our credentials to the target
+		next.ServeHTTP(w, r)
+	})
+}
+
+// loadOrCreate returns the key+cert stored in path, or makes a self-signed P-256 one.
+// With dns set, a stored cert for another name is replaced.
+func loadOrCreate(path, dns string) (tls.Certificate, error) {
+	if b, err := os.ReadFile(path); err == nil {
+		c, err := tls.X509KeyPair(b, b)
+		if err != nil {
+			return c, fmt.Errorf("%s: %w", path, err)
+		}
+		if dns == "" || slices.Contains(c.Leaf.DNSNames, dns) {
+			return c, nil
+		}
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "homereach device"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(10, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	if dns != "" {
+		tmpl.Subject.CommonName = dns
+		tmpl.DNSNames = []string{dns}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	b := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})...)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.X509KeyPair(b, b)
+}
