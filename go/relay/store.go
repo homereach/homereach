@@ -24,6 +24,8 @@ type Store interface {
 	ConsumeToken(ctx context.Context, token string) (bool, error)
 	// AddDevice records a newly paired device.
 	AddDevice(ctx context.Context, deviceID string) error
+	// RemoveDevice unpairs a device; an error if it was not paired.
+	RemoveDevice(ctx context.Context, deviceID string) error
 }
 
 const tokenTTL = 15 * time.Minute
@@ -81,8 +83,9 @@ func (s *FileStore) Known(_ context.Context, id string) (bool, error) {
 	return err == nil, err
 }
 
-// RemoveDevice unpairs a device. A live session ends within the relay's recheck interval.
-func (s *FileStore) RemoveDevice(id string) error {
+// RemoveDevice unpairs a device. Prefer Relay.Unpair in-process: it also ends the live session at once;
+// otherwise the relay notices within its recheck interval.
+func (s *FileStore) RemoveDevice(_ context.Context, id string) error {
 	if !idRe.MatchString(id) {
 		return fmt.Errorf("invalid device id %q", id)
 	}

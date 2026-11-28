@@ -8,12 +8,7 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"flag"
 	"fmt"
 	"log"
@@ -21,10 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
-
-	"golang.org/x/crypto/acme"
-	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/homereach/homereach/go/relay"
 )
@@ -38,7 +29,7 @@ func main() {
 			log.Fatal("usage: homereach-relay unpair -data DIR <device-id or hostname>")
 		}
 		id, _, _ := strings.Cut(strings.ToLower(fs.Arg(0)), ".") // accept the full hostname too
-		if err := relay.NewFileStore(*data).RemoveDevice(id); err != nil {
+		if err := relay.NewFileStore(*data).RemoveDevice(context.Background(), id); err != nil {
 			log.Fatal(err)
 		}
 		fmt.Printf("unpaired %s; a running relay disconnects it within a minute\n", id)
@@ -74,27 +65,19 @@ func main() {
 		os.Exit(2)
 	}
 	var cert tls.Certificate
-	var m *autocert.Manager
 	if *certFile != "" {
 		var err error
 		if cert, err = tls.LoadX509KeyPair(*certFile, *keyFile); err != nil {
 			log.Fatal(err)
 		}
-	} else {
-		m = &autocert.Manager{
-			Prompt:     autocert.AcceptTOS,
-			Cache:      autocert.DirCache(filepath.Join(*data, "acme")),
-			HostPolicy: autocert.HostWhitelist("connect." + *domain),
-			Email:      *email,
-		}
 	}
 	r := relay.New(*domain, relay.NewFileStore(*data), cert)
 	r.Abuse = *abuse
-	if m != nil {
-		r.UseACME(m)
+	if *certFile == "" {
+		r.UseLetsEncrypt(*data, *email)
 	}
 	if *deviceCerts {
-		ca, err := deviceCA(filepath.Join(*data, "acme", "devices-account.key"), *email)
+		ca, err := relay.LetsEncryptAccount(filepath.Join(*data, "acme", "devices-account.key"), *email)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -104,66 +87,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if m != nil {
-		// Get the cert now rather than on the first device's handshake, and surface DNS/firewall problems at startup.
-		go func() {
-			hello := &tls.ClientHelloInfo{
-				ServerName:       "connect." + *domain,
-				CipherSuites:     []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-				SupportedCurves:  []tls.CurveID{tls.CurveP256},
-				SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256},
-			}
-			if _, err := m.GetCertificate(hello); err != nil {
-				log.Printf("acme: %v", err)
-			} else {
-				log.Printf("acme: certificate ready for connect.%s", *domain)
-			}
-		}()
-	}
 	log.Printf("relay for %s on %s", *domain, *listen)
 	log.Fatal(r.Serve(ln))
-}
-
-// deviceCA returns a Let's Encrypt client for device certificates, with its own account key kept in path.
-// Registration runs in the background so a CA outage never stops the relay from starting.
-func deviceCA(path, email string) (*acme.Client, error) {
-	var key *ecdsa.PrivateKey
-	if b, err := os.ReadFile(path); err == nil {
-		blk, _ := pem.Decode(b)
-		if blk == nil {
-			return nil, fmt.Errorf("%s: no PEM", path)
-		}
-		if key, err = x509.ParseECPrivateKey(blk.Bytes); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-	} else {
-		if key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
-			return nil, err
-		}
-		der, _ := x509.MarshalECPrivateKey(key)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-			return nil, err
-		}
-	}
-	c := &acme.Client{Key: key, DirectoryURL: acme.LetsEncryptURL, UserAgent: "homereach-relay"}
-	go func() {
-		acct := &acme.Account{}
-		if email != "" {
-			acct.Contact = []string{"mailto:" + email}
-		}
-		for wait := time.Minute; ; wait = min(2*wait, time.Hour) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			_, err := c.Register(ctx, acct, acme.AcceptTOS)
-			cancel()
-			if err == nil || err == acme.ErrAccountAlreadyExists {
-				return
-			}
-			log.Printf("acme devices: register: %v (retrying in %s)", err, wait)
-			time.Sleep(wait)
-		}
-	}()
-	return c, nil
 }

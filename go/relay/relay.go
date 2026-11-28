@@ -44,7 +44,8 @@ type Relay struct {
 	webCfg  *tls.Config // browsers that open a pairing link
 	acmeCfg *tls.Config // the CA validating connect.D, set by UseACME
 
-	ca *acme.Client // set by IssueDeviceCerts
+	ca      *acme.Client      // set by IssueDeviceCerts
+	acmeMgr *autocert.Manager // set by UseLetsEncrypt
 
 	recheck   time.Duration // how often live sessions are checked against the store (unpairing)
 	limits    Limits
@@ -53,6 +54,9 @@ type Relay struct {
 	devRate   *window
 	ipBrowser *gauge
 	startOnce sync.Once
+
+	// Events, if set, receives online/offline, stream and certificate events. Set before Serve.
+	Events Events
 
 	// Abuse is the operator's abuse contact email shown on the connect.D page; set before Serve.
 	Abuse string
@@ -126,6 +130,9 @@ func (r *Relay) Serve(ln net.Listener) error {
 	r.startOnce.Do(func() {
 		go r.revokeLoop()
 		go r.usageLoop()
+		if r.acmeMgr != nil {
+			go r.prewarmCert()
+		}
 	})
 	for {
 		c, err := ln.Accept()
@@ -212,6 +219,7 @@ func (r *Relay) handleBrowser(id string, c net.Conn) {
 		return
 	}
 	defer r.ipBrowser.release(ip)
+	queuedAt := time.Now()
 	// The device never sees more concurrent streams than it declared: extra browsers wait here, where a
 	// queued connection costs almost nothing, instead of being refused like on the LAN.
 	wait := time.NewTimer(r.limits.QueueWait)
@@ -227,8 +235,15 @@ func (r *Relay) handleBrowser(id string, c net.Conn) {
 		c.Close()
 		return
 	}
+	opened := time.Now()
+	var in, out atomic.Int64
+	pipe(c, st, r.limits.Idle, &in, &out)
 	u.streams.Add(1)
-	pipe(c, st, r.limits.Idle, &u.in, &u.out)
+	u.in.Add(in.Load())
+	u.out.Add(out.Load())
+	if r.Events != nil {
+		r.Events.StreamEnded(id, StreamStats{In: in.Load(), Out: out.Load(), Queued: opened.Sub(queuedAt), Duration: time.Since(opened)})
+	}
 }
 
 func (r *Relay) handleDevice(c net.Conn) {
@@ -284,6 +299,9 @@ func (r *Relay) handleDevice(c net.Conn) {
 		old.GoAway(mux.GoReplaced)
 	}
 	log.Printf("device %s online", id)
+	if r.Events != nil {
+		r.Events.Online(DeviceInfo{ID: id, Remote: tc.RemoteAddr().String(), Software: h.SW, MaxStreams: h.MaxStreams, Since: time.Now()})
+	}
 	<-s.Done()
 	r.mu.Lock()
 	var u *usage
@@ -297,6 +315,9 @@ func (r *Relay) handleDevice(c net.Conn) {
 	log.Printf("device %s offline: %v", id, s.Err())
 	if u != nil {
 		u.log(id, "session")
+		if r.Events != nil {
+			r.Events.Offline(id, s.Err())
+		}
 	}
 }
 
@@ -455,6 +476,9 @@ func (r *Relay) onCtrl(id string, s *mux.Session, p []byte) {
 		r.issued[id] = time.Now()
 		r.mu.Unlock()
 		log.Printf("device %s: cert issued", id)
+		if r.Events != nil {
+			r.Events.CertIssued(id)
+		}
 	}
 }
 

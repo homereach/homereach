@@ -261,7 +261,8 @@ func (brokenStore) Known(context.Context, string) (bool, error) { return false, 
 func (brokenStore) ConsumeToken(context.Context, string) (bool, error) {
 	return false, errors.New("db down")
 }
-func (brokenStore) AddDevice(context.Context, string) error { return errors.New("db down") }
+func (brokenStore) AddDevice(context.Context, string) error    { return errors.New("db down") }
+func (brokenStore) RemoveDevice(context.Context, string) error { return errors.New("db down") }
 
 // A store outage tells the device to retry (internal), never that it is unauthorized,
 // which would make it give up and require pairing again.
@@ -334,7 +335,7 @@ func TestUnpairDisconnects(t *testing.T) {
 	s := mux.NewSession(c, local, peer, true, nil)
 	defer s.Close()
 
-	if err := store.RemoveDevice(DeviceID(identLeaf)); err != nil {
+	if err := store.RemoveDevice(context.Background(), DeviceID(identLeaf)); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -346,7 +347,7 @@ func TestUnpairDisconnects(t *testing.T) {
 	if !errors.As(s.Err(), &ga) || ga.Code != mux.GoUnauthorized {
 		t.Fatalf("session ended with %v, want GOAWAY unauthorized", s.Err())
 	}
-	if store.RemoveDevice(DeviceID(identLeaf)) == nil {
+	if store.RemoveDevice(context.Background(), DeviceID(identLeaf)) == nil {
 		t.Fatal("removing an unpaired device succeeded")
 	}
 }
