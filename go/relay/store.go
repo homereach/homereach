@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -70,6 +71,9 @@ func (s *FileStore) ConsumeToken(_ context.Context, tok string) (bool, error) {
 }
 
 func (s *FileStore) Known(_ context.Context, id string) (bool, error) {
+	if !idRe.MatchString(id) { // ids become paths; the relay only passes computed ones, but this is exported
+		return false, nil
+	}
 	_, err := os.Stat(filepath.Join(s.Dir, "devices", id))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -78,6 +82,9 @@ func (s *FileStore) Known(_ context.Context, id string) (bool, error) {
 }
 
 func (s *FileStore) AddDevice(_ context.Context, id string) error {
+	if !idRe.MatchString(id) {
+		return fmt.Errorf("invalid device id %q", id)
+	}
 	dir := filepath.Join(s.Dir, "devices")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

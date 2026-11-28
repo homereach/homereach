@@ -16,6 +16,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +28,10 @@ import (
 	"github.com/homereach/homereach/go/mux"
 )
 
-var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
+var (
+	b32  = base32.StdEncoding.WithPadding(base32.NoPadding)
+	idRe = regexp.MustCompile(`^[a-z2-7]{26}$`) // shape of DeviceID (SPEC §1, §7)
+)
 
 type Relay struct {
 	domain  string
@@ -116,7 +120,7 @@ func (r *Relay) handle(c net.Conn) {
 		r.handleDevice(pc)
 		return
 	}
-	if id, ok := strings.CutSuffix(sni, "."+r.domain); ok && !strings.Contains(id, ".") {
+	if id, ok := strings.CutSuffix(sni, "."+r.domain); ok && idRe.MatchString(id) {
 		if slices.Contains(protos, acme.ALPNProto) {
 			r.serveChallenge(sni, pc) // the CA validating a device cert order; never reaches the device
 			return

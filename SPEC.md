@@ -36,6 +36,8 @@ The device generates two ECDSA P-256 keypairs on first boot and stores them in N
 
 Factory reset MUST delete both keys.
 
+Keys MUST be generated from a cryptographically secure RNG with real entropy. On ESP32 the hardware RNG only has it while Wi-Fi/Bluetooth is running or after `bootloader_random_enable()`; generating keys at first boot before that can give devices identical or predictable keys, hence the same `device-id`, and lets anyone who can reproduce the RNG state impersonate the device or decrypt its traffic. The relay cannot detect this.
+
 ## 4. Pairing
 
 1. The user gets a **pairing URL** from the relay (web UI on the hosted relay, `homereach-relay pair` CLI when self-hosted):

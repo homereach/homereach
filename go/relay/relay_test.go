@@ -216,3 +216,24 @@ func TestALPNMatchesSpec(t *testing.T) {
 		t.Fatalf("ALPN %q, SPEC says homereach/1", mux.ALPN)
 	}
 }
+
+// Device IDs become file paths in FileStore; anything not shaped like DeviceID is refused.
+func TestFileStoreRejectsBadIDs(t *testing.T) {
+	s := NewFileStore(t.TempDir())
+	ctx := context.Background()
+	for _, id := range []string{"", "../../etc/passwd", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abc", "aaaaaaaaaaaaaaaaaaaaaaaaa1", "aaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+		if s.AddDevice(ctx, id) == nil {
+			t.Errorf("AddDevice(%q) accepted", id)
+		}
+		if ok, _ := s.Known(ctx, id); ok {
+			t.Errorf("Known(%q) = true", id)
+		}
+	}
+	good := "aaaaaaaaaaaaaaaaaaaaaaaaa2"
+	if err := s.AddDevice(ctx, good); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Known(ctx, good); !ok || err != nil {
+		t.Fatalf("Known(%q) = %v, %v", good, ok, err)
+	}
+}

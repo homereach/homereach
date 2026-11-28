@@ -50,9 +50,10 @@ func TestCheckCSR(t *testing.T) {
 // acme-tls/1 to a device name is answered by the relay only while an order is pending, and never
 // reaches the device (TestEndToEnd covers ordinary passthrough).
 func TestChallengeRouting(t *testing.T) {
+	const dev = "aaaaaaaaaaaaaaaaaaaaaaaaaa.test.local"
 	r := New("test.local", NewFileStore(t.TempDir()), tls.Certificate{})
-	pending, leaf := selfSigned(t, "abc.test.local")
-	r.setChallenge("abc.test.local", &pending)
+	pending, leaf := selfSigned(t, dev)
+	r.setChallenge(dev, &pending)
 	dial := func(name string) (*x509.Certificate, error) {
 		client, server := pipeConns(t)
 		go r.handle(server)
@@ -63,15 +64,15 @@ func TestChallengeRouting(t *testing.T) {
 		}
 		return tc.ConnectionState().PeerCertificates[0], nil
 	}
-	got, err := dial("abc.test.local")
+	got, err := dial(dev)
 	if err != nil || !got.Equal(leaf) {
 		t.Fatalf("pending challenge not served: %v", err)
 	}
-	if _, err := dial("other.test.local"); err == nil {
+	if _, err := dial("bbbbbbbbbbbbbbbbbbbbbbbbbb.test.local"); err == nil {
 		t.Fatal("acme-tls/1 handshake for a name with no pending order succeeded")
 	}
-	r.setChallenge("abc.test.local", nil)
-	if _, err := dial("abc.test.local"); err == nil {
+	r.setChallenge(dev, nil)
+	if _, err := dial(dev); err == nil {
 		t.Fatal("challenge still served after the order finished")
 	}
 }
