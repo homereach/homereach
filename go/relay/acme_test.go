@@ -41,7 +41,7 @@ func TestUseACME(t *testing.T) {
 
 	tok, _ := store.NewToken()
 	ident, _ := selfSigned(t, "")
-	c, peer, err := dialDevice(addr, pool(leaf), ident, mux.Hello{Window: 1 << 16, MaxStreams: 4, MaxFrame: 4096, TLS: "device", Pair: tok})
+	c, peer, err := dialDevice(addr, pool(leaf), ident, mux.Hello{Window: 1 << 16, MaxStreams: 4, MaxFrame: 8192, TLS: "device", Pair: tok})
 	if err != nil {
 		t.Fatalf("device via ACME cert: %v", err)
 	}

@@ -79,6 +79,8 @@ Unpairing: the owner deletes the device on the relay. A live session SHOULD end 
 | 5 | OPEN | ≠0 | payload size | JSON |
 | 6 | CTRL | 0 | payload size | JSON |
 
+Every frame payload (DATA, OPEN, CTRL) MUST fit the receiver's `max_frame`. A sender writes each frame with its own TLS write and never coalesces frames into one record, so no TLS record on the session carries more than `12 + max_frame` bytes of plaintext. Receivers MAY size their TLS input buffer to that instead of 16 KB.
+
 Flags: `ACK=0x1` (PING reply), `FIN=0x2` (half-close, on DATA, payload may be empty), `RST=0x4` (abort stream, on DATA with empty payload).
 
 GOAWAY codes: `0 normal`, `1 protocol_error`, `2 unauthorized`, `3 replaced`, `4 internal`.
@@ -87,14 +89,14 @@ GOAWAY codes: `0 normal`, `1 protocol_error`, `2 unauthorized`, `3 replaced`, `4
 
 ```json
 // device → relay
-{"window": 8192, "max_streams": 4, "max_frame": 4096, "tls": "device", "pair": "OPTIONAL-TOKEN", "sw": "optional free text"}
+{"window": 8192, "max_streams": 4, "max_frame": 8192, "tls": "device", "pair": "OPTIONAL-TOKEN", "sw": "optional free text"}
 // relay → device
 {"window": 262144, "max_streams": 1024, "max_frame": 16384, "hostname": "<device-id>.D"}
 ```
 
 - `window`: initial per-stream receive credit, in bytes, granted to the peer.
 - `max_streams`: max concurrently open streams the sender accepts.
-- `max_frame`: max DATA payload the sender accepts in one frame.
+- `max_frame`: max payload of any frame the sender accepts. MUST be at least 8192: a CTRL reply carries a certificate chain (Let's Encrypt's default chain with cross-signs is about 5 KB of PEM). A HELLO with less is a protocol error.
 - `tls`: `"device"` (default, passthrough) or `"relay"` (see §7).
 
 The relay replies `GOAWAY unauthorized` instead of HELLO if the SPKI is unknown and `pair` is missing or invalid.
@@ -135,6 +137,7 @@ CTRL payloads are JSON objects with `op` and an `id` chosen by the requester; re
 
 - The CSR MUST be for the serve key (ECDSA P-256) with exactly one SAN: `<device-id>.D`. The relay rejects anything else.
 - The relay obtains the cert from an ACME CA with the **TLS-ALPN-01** challenge, answered by the relay itself: it already reads the ClientHello of every connection to `<device-id>.D`, so a connection offering ALPN `acme-tls/1` while an order is pending gets the relay's challenge certificate (§7). No DNS API, no port 80, and the serve key never leaves the device. This may take a minute; the reply is asynchronous.
+- If the reply would exceed the device's `max_frame`, the relay sends `ca_error` instead.
 - Error codes: `bad_csr`, `busy` (an order for this device is in flight), `rate_limited` (relays SHOULD cap issuance per device, e.g. one per 24 h, so one device cannot burn the domain's CA quota), `ca_error`, `unsupported` (relay does not issue certs; the device keeps a self-signed one).
 - The device requests a cert after first HELLO if it has none, and renews when less than 1/3 of the lifetime remains.
 - Unknown `op` → `{"op":"error","code":"unknown_op"}`, never GOAWAY.
@@ -165,7 +168,7 @@ Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no o
 - TLS server on streams: ECDSA P-256 serve cert, session tickets/resumption enabled, ALPN `http/1.1`.
 - The library MUST NOT expose the target unauthenticated by default. It ships an auth hook (HTTP basic auth at minimum) that integrators can replace or explicitly disable.
 - Tunneled requests are distinguishable from LAN requests (they arrive on a stream with a `remote` address), so integrators can require auth only for tunneled traffic.
-- Small devices: each browser stream is a full TLS server session on the device. With mbedTLS that is about 25–30 KB (a 16 KB input buffer, because browsers do not negotiate smaller records, plus output buffer and context), on top of about 35 KB for the relay session. A plain ESP32 with Wi-Fi up fits 2–3 streams; with PSRAM, 8–16. Declare `max_streams` from that budget and the relay queues the rest. Devices SHOULD time out TLS handshakes after about 10 s and close idle keep-alive connections after 5–10 s, so slots free up quickly; ESP-IDF's dynamic mbedTLS buffers reduce idle memory.
+- Small devices: each browser stream is a full TLS server session on the device. With mbedTLS that is about 25–30 KB (a 16 KB input buffer, because browsers do not negotiate smaller records, plus output buffer and context), on top of about 27 KB for the relay session (its input buffer can be 8 KB, §5.1). A plain ESP32 with Wi-Fi up fits 2–3 streams; with PSRAM, 8–16. Declare `max_streams` from that budget and the relay queues the rest. Devices SHOULD time out TLS handshakes after about 10 s and close idle keep-alive connections after 5–10 s, so slots free up quickly; ESP-IDF's dynamic mbedTLS buffers reduce idle memory.
 - Integrator surface: one setting ("Reach via Homereach: <pairing URL>") and an on/off switch.
 - Every `<device-id>.D` is the same *site* to browsers until `D` is on the Public Suffix List, and on relays that never get listed. A page on another device can then set cookies for `.D`, and its requests to this device count as same-site, so `SameSite` cookies give no protection. Therefore:
   - Session cookies set by the library MUST use the `__Host-` prefix (`Secure`, `Path=/`, no `Domain`), which browsers do not let other subdomains set or overwrite. Integrator docs SHOULD say the same for their own cookies.

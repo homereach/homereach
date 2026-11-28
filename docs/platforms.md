@@ -44,6 +44,6 @@ Homereach in front of the right audience (Home Assistant) while the ESP32 librar
 ## Sizing reminder
 
 Each browser stream is a full TLS server session on the device (SPEC §8): about 25–30 KB with mbedTLS,
-plus about 35 KB for the relay session. A plain ESP32 fits 2–3 streams, with PSRAM 8–16. Devices declare
+plus about 27 KB for the relay session (an 8 KB input buffer, SPEC §5.1). A plain ESP32 fits 2–3 streams, with PSRAM 8–16. Devices declare
 `max_streams` from that budget; the relay queues the rest. These are estimates until the ESP32 library
 measures them.

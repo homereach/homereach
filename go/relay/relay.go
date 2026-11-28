@@ -408,7 +408,14 @@ func (r *Relay) onCtrl(id string, s *mux.Session, p []byte) {
 		log.Printf("device %s: cert: %s: %s", id, ce.code, ce.msg)
 	}
 	b, _ := json.Marshal(reply)
-	if s.WriteCtrl(b) == nil && err == nil {
+	werr := s.WriteCtrl(b)
+	if errors.Is(werr, mux.ErrFrameTooLarge) {
+		log.Printf("device %s: cert: chain of %d bytes does not fit max_frame", id, len(b))
+		b, _ = json.Marshal(map[string]any{"op": "error", "id": m.ID, "code": "ca_error", "msg": "certificate chain larger than max_frame"})
+		s.WriteCtrl(b)
+		return
+	}
+	if werr == nil && err == nil {
 		r.mu.Lock()
 		r.issued[id] = time.Now()
 		r.mu.Unlock()

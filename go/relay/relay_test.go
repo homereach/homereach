@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,8 +83,17 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	devHello := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 4096, TLS: "device", Pair: tok}
-	c, relayHello, err := dialDevice(addr, roots, ident, devHello)
+	devHello := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 8192, TLS: "device", Pair: tok}
+	raw, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &recordSizer{Conn: raw}
+	c := tls.Client(rec, &tls.Config{ServerName: "connect.test.local", RootCAs: roots, Certificates: []tls.Certificate{ident}, NextProtos: []string{mux.ALPN}})
+	if err := mux.WriteHello(c, devHello); err != nil {
+		t.Fatal(err)
+	}
+	relayHello, err := mux.ReadHello(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,12 +135,62 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("echo mismatch: %d bytes, err %v", len(got), err)
 		}
 	}
+
+	// SPEC §5.1: the relay never sends a TLS record larger than one frame of the device's max_frame,
+	// so the device can size its input buffer to max_frame instead of 16 KB.
+	const tls13Overhead = 1 + 16 // inner content type + AEAD tag
+	if limit := 12 + int(devHello.MaxFrame) + tls13Overhead; rec.maxApp() > limit {
+		t.Fatalf("relay sent a %d-byte TLS record, device max_frame allows %d", rec.maxApp(), limit)
+	}
+	if rec.maxApp() < int(devHello.MaxFrame) {
+		t.Fatalf("largest record %d bytes: the 1 MiB transfer should have filled frames", rec.maxApp())
+	}
+}
+
+// recordSizer watches the TLS records arriving on a connection and remembers the largest application-data one.
+type recordSizer struct {
+	net.Conn
+	mu   sync.Mutex
+	hdr  []byte
+	left int
+	max  int
+}
+
+func (r *recordSizer) Read(p []byte) (int, error) {
+	n, err := r.Conn.Read(p)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for b := p[:n]; len(b) > 0; {
+		if r.left > 0 {
+			k := min(r.left, len(b))
+			r.left -= k
+			b = b[k:]
+			continue
+		}
+		k := min(5-len(r.hdr), len(b))
+		r.hdr = append(r.hdr, b[:k]...)
+		b = b[k:]
+		if len(r.hdr) == 5 {
+			r.left = int(r.hdr[3])<<8 | int(r.hdr[4])
+			if r.hdr[0] == 23 { // application_data
+				r.max = max(r.max, r.left)
+			}
+			r.hdr = r.hdr[:0]
+		}
+	}
+	return n, err
+}
+
+func (r *recordSizer) maxApp() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.max
 }
 
 // Unknown devices need a token, and a token works once.
 func TestPairingRules(t *testing.T) {
 	_, store, addr, roots := startRelay(t)
-	h := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 4096}
+	h := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 8192}
 
 	a, _ := selfSigned(t, "")
 	if _, _, err := dialDevice(addr, roots, a, h); err == nil {
@@ -203,7 +263,7 @@ func TestStoreErrorIsNotUnauthorized(t *testing.T) {
 	go r.Serve(ln)
 
 	ident, _ := selfSigned(t, "")
-	_, _, err = dialDevice(ln.Addr().String(), pool(leaf), ident, mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 4096})
+	_, _, err = dialDevice(ln.Addr().String(), pool(leaf), ident, mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 8192})
 	var ga mux.GoAwayError
 	if !errors.As(err, &ga) || ga.Code != mux.GoInternal {
 		t.Fatalf("got %v, want GOAWAY internal", err)
@@ -253,7 +313,7 @@ func TestUnpairDisconnects(t *testing.T) {
 
 	tok, _ := store.NewToken()
 	ident, identLeaf := selfSigned(t, "")
-	local := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 4096, Pair: tok}
+	local := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 8192, Pair: tok}
 	c, peer, err := dialDevice(ln.Addr().String(), pool(leaf), ident, local)
 	if err != nil {
 		t.Fatal(err)

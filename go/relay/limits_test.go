@@ -47,7 +47,7 @@ func relayWithSilentDevice(t *testing.T, l Limits) (addr, host string) {
 
 	tok, _ := store.NewToken()
 	ident, identLeaf := selfSigned(t, "")
-	local := mux.Hello{Window: 8192, MaxStreams: 8, MaxFrame: 4096, Pair: tok}
+	local := mux.Hello{Window: 8192, MaxStreams: 8, MaxFrame: 8192, Pair: tok}
 	c, peer, err := dialDevice(ln.Addr().String(), pool(leaf), ident, local)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestBrowsersQueueForSmallDevice(t *testing.T) {
 	tok, _ := store.NewToken()
 	ident, identLeaf := selfSigned(t, "")
 	id := DeviceID(identLeaf)
-	devHello := mux.Hello{Window: 8192, MaxStreams: 2, MaxFrame: 4096, Pair: tok}
+	devHello := mux.Hello{Window: 8192, MaxStreams: 2, MaxFrame: 8192, Pair: tok}
 	c, relayHello, err := dialDevice(addr, roots, ident, devHello)
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,10 @@ import (
 // ALPN identifies a device control session.
 const ALPN = "homereach/1"
 
+// MinFrame is the smallest max_frame a peer may declare: it must hold a CTRL certificate chain
+// (Let's Encrypt's default chain with cross-signs is about 5 KB of PEM).
+const MinFrame = 8192
+
 const (
 	frameVer = 1
 
@@ -49,6 +53,9 @@ var (
 	errReset    = errors.New("stream reset")
 	errClosed   = errors.New("closed")
 	errTooMany  = errors.New("too many streams")
+
+	// ErrFrameTooLarge: a CTRL payload would exceed the peer's max_frame.
+	ErrFrameTooLarge = errors.New("payload larger than peer max_frame")
 )
 
 // GoAwayError is returned when the peer ends the session.
@@ -120,7 +127,7 @@ func ReadHello(r io.Reader) (Hello, error) {
 	if _, err := io.ReadFull(r, p); err != nil {
 		return h, err
 	}
-	if err := json.Unmarshal(p, &h); err != nil || h.Window == 0 || h.MaxStreams == 0 || h.MaxFrame == 0 {
+	if err := json.Unmarshal(p, &h); err != nil || h.Window == 0 || h.MaxStreams == 0 || h.MaxFrame < MinFrame {
 		return h, errProtocol
 	}
 	return h, nil
@@ -172,7 +179,13 @@ func (s *Session) GoAway(code uint32) {
 	s.close(fmt.Errorf("sent goaway %d", code))
 }
 
-func (s *Session) WriteCtrl(p []byte) error { return s.write(tCtrl, 0, 0, uint32(len(p)), p) }
+// WriteCtrl sends a CTRL message; it must fit the peer's max_frame (SPEC §5.1).
+func (s *Session) WriteCtrl(p []byte) error {
+	if len(p) > int(s.peer.MaxFrame) {
+		return ErrFrameTooLarge
+	}
+	return s.write(tCtrl, 0, 0, uint32(len(p)), p)
+}
 
 // Accept returns the next stream the relay opened (device side).
 func (s *Session) Accept() (net.Conn, error) {
@@ -243,10 +256,8 @@ func (s *Session) readFrames() error {
 		}
 		var p []byte
 		if hasPayload(h.typ) {
-			limit := uint32(maxCtlPayload)
-			if h.typ == tData {
-				limit = s.local.MaxFrame
-			}
+			limit := s.local.MaxFrame // DATA, OPEN and CTRL alike, so the peer can size its TLS input buffer
+
 			if h.length > limit {
 				return errProtocol
 			}
