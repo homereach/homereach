@@ -164,14 +164,13 @@ Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no o
 - Integrator surface: one setting ("Reach via Homereach: <pairing URL>") and an on/off switch.
 - Every `<device-id>.D` is the same *site* to browsers until `D` is on the Public Suffix List, and on relays that never get listed. A page on another device can then set cookies for `.D`, and its requests to this device count as same-site, so `SameSite` cookies give no protection. Therefore:
   - Session cookies set by the library MUST use the `__Host-` prefix (`Secure`, `Path=/`, no `Domain`), which browsers do not let other subdomains set or overwrite. Integrator docs SHOULD say the same for their own cookies.
-  - State-changing requests (anything but GET/HEAD/OPTIONS) MUST be rejected unless the `Origin` header is absent or equals `https://<device-id>.D` (or an alias of this device). This applies whatever the auth method: browsers attach cached basic-auth credentials to cross-site form posts just as they do cookies.
+  - State-changing requests (anything but GET/HEAD/OPTIONS) MUST be rejected unless the `Origin` header is absent or equals `https://<device-id>.D` or `https://` + the device's custom domain (§11). This applies whatever the auth method: browsers attach cached basic-auth credentials to cross-site form posts just as they do cookies.
 
 ## 9. Not in v1
 
 - QUIC / WebSocket transports (stream semantics above are transport-independent).
 - HTTP/2 on the device.
-- Custom user domains.
-- Aliases (§11).
+- Custom domains (§11).
 - Relay-side auth, allowlists beyond TCP-level rate limiting.
 
 ## 10. Open issues
@@ -180,16 +179,17 @@ Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no o
 - **Abuse**: a phishing page on one device can get all of `D` flagged by browsers. PSL also helps; relay needs a per-device kill switch.
 - **CT monitoring**: who watches the logs for rogue certs (relay-independent tool? device dashboard?).
 
-## 11. Aliases (planned extension)
+## 11. Custom domains (planned extension)
 
-An alias is an optional, human-chosen name for a device on a hosted relay, e.g. `greenhouse.D`. It is added on top of `<device-id>.D`, which never goes away.
+A custom domain is a name the device owner controls, e.g. `cam.alice.com`, added on top of `<device-id>.D`, which never goes away. A device has at most one custom domain, and a custom domain points to exactly one device.
 
-- **Format**: 3–25 characters of `[a-z0-9-]`, not starting or ending with `-`. The length keeps aliases disjoint from device IDs (§7).
-- **Reserved**: `connect`, `www`, `api`, `admin`, `mail`, `status`, `relay`, and any name the operator lists.
-- **Routing**: the relay maps alias → device ID before the SNI lookup in §7. One device MAY have several aliases; an alias points to exactly one device.
-- **Certificates**: each alias needs its own certificate, requested by the device like its ID name (§6), so TLS still terminates on the device.
-- **No reuse**: a released alias is never assigned to another device (or only after a long operator-defined hold). Otherwise the new holder receives old bookmarks and possibly typed credentials.
-- **Trust**: the ID name is bound to the device key (§1); an alias is only relay state. Clients that need key binding use the ID name.
-- **Privacy**: every certificate is public in CT logs, so an alias publishes its name. Random IDs stay the default; UIs MUST say this before an alias is created.
-- **Abuse**: operators need a blocklist of deceptive names (brands, "login", "secure"…) and a takedown process. Do not offer aliases on a relay domain that is not on the PSL.
-- **Delivery to the device**: TBD (a HELLO field, or a CTRL op pushed when aliases change).
+There are no human-chosen names under `D`: they would need a naming policy (squatting, reserved and deceptive names, never reusing released names), would put readable names of users' devices in CT logs under `D`, and would share cookies and reputation with every other device until `D` is on the PSL. Friendly names ("Greenhouse") belong in the relay operator's dashboard as account data linking to the ID name, not in DNS.
+
+- **Setup**: the owner creates `cam.alice.com CNAME <device-id>.D` and registers the name with the relay for that device. Apex names, which cannot be CNAMEs, use an A/AAAA record to the relay plus `_homereach.alice.com TXT "<device-id>"`.
+- **Proof of control**: the DNS record itself. Before routing or requesting a cert, the relay MUST resolve the name and check that it points at this device (CNAME target `<device-id>.D`, or the TXT value). Only someone who controls the zone can create it.
+- **Re-checks**: at every cert request and periodically (e.g. every 6 h). If the record no longer points at the device, the relay stops routing the name and refuses certs for it.
+- **Routing**: SNI `cam.alice.com` → device ID via the relay's table, then passthrough as in §7. TLS still terminates on the device.
+- **Certificates**: the device's CSR names `<device-id>.D` and the custom domain; the relay answers TLS-ALPN-01 for both (§6), since the name resolves to the relay. CA rate limits count against the owner's domain, not `D`.
+- **Why it is safe**: cookies, same-site rules (§8) and reputation are scoped to the owner's domain. A dangling CNAME cannot be taken over, because `<device-id>` is derived from the device key and nobody else can obtain it.
+- **Delivery to the device**: TBD (a HELLO field, or a CTRL op pushed when the custom domain changes). The device then requests a cert for both names (§6); a custom domain change MUST NOT be blocked by the relay's per-device issuance cap.
+- **Privacy**: the custom domain appears in CT logs like any certificate name; that is the owner's choice for their own domain.
