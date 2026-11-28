@@ -106,7 +106,9 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		DialContext:     func(ctx context.Context, _, _ string) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) },
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		},
 		TLSClientConfig: &tls.Config{RootCAs: pool(serveLeaf)},
 	}}
 	body := bytes.Repeat([]byte("homereach"), 1<<17)
@@ -152,4 +154,28 @@ func TestPairingRules(t *testing.T) {
 		t.Fatalf("paired device rejected on reconnect: %v", err)
 	}
 	c.Close()
+}
+
+// A browser opening a pairing link gets an explanation page, not a TLS error, and the token survives.
+func TestBrowserOnConnect(t *testing.T) {
+	r, addr, roots := startRelay(t)
+	tok, _ := r.NewToken()
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		},
+		TLSClientConfig: &tls.Config{RootCAs: roots},
+	}}
+	resp, err := client.Get("https://connect.test.local/pair/" + tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !bytes.Contains(body, []byte("Homereach relay")) {
+		t.Fatalf("status %d body %q", resp.StatusCode, body)
+	}
+	if !r.consumeToken(tok) {
+		t.Fatal("opening the link in a browser consumed the token")
+	}
 }

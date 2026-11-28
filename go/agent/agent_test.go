@@ -89,7 +89,9 @@ func TestAgentThroughRelay(t *testing.T) {
 			t.Fatal(err)
 		}
 		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-			DialContext:     func(ctx context.Context, _, _ string) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) },
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+			},
 			TLSClientConfig: &tls.Config{RootCAs: pool(serve)},
 		}}
 		var resp *http.Response

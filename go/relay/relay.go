@@ -2,6 +2,7 @@
 package relay
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,15 +11,21 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/acme"
+	"golang.org/x/crypto/acme/autocert"
 
 	"homereach/mux"
 )
@@ -32,7 +39,9 @@ var (
 
 type Relay struct {
 	domain, dataDir string
-	tlsCfg          *tls.Config
+	tlsCfg          *tls.Config // devices: mTLS, ALPN homereach/1
+	webCfg          *tls.Config // browsers that open a pairing link
+	acmeCfg         *tls.Config // the CA validating connect.D, set by UseACME
 
 	mu       sync.Mutex
 	sessions map[string]*mux.Session
@@ -40,7 +49,7 @@ type Relay struct {
 
 // New makes a relay for domain; cert serves connect.<domain>. A zero cert is fine for NewToken only.
 func New(domain, dataDir string, cert tls.Certificate) *Relay {
-	return &Relay{
+	r := &Relay{
 		domain:   strings.ToLower(domain),
 		dataDir:  dataDir,
 		sessions: map[string]*mux.Session{},
@@ -50,7 +59,33 @@ func New(domain, dataDir string, cert tls.Certificate) *Relay {
 			NextProtos:   []string{mux.ALPN},
 			MinVersion:   tls.VersionTLS12,
 		},
+		webCfg: &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12},
 	}
+	r.tlsCfg.GetConfigForClient = r.configFor
+	return r
+}
+
+// configFor picks the connect.D config from the ClientHello, so browsers are never asked for a client cert.
+func (r *Relay) configFor(h *tls.ClientHelloInfo) (*tls.Config, error) {
+	switch {
+	case slices.Contains(h.SupportedProtos, mux.ALPN):
+		return nil, nil
+	case r.acmeCfg != nil && slices.Contains(h.SupportedProtos, acme.ALPNProto):
+		return r.acmeCfg, nil
+	default:
+		return r.webCfg, nil
+	}
+}
+
+// UseACME serves connect.<domain> with a certificate from m instead of the static one.
+// Validation is TLS-ALPN-01 on the same listener, so no port 80. Call before Serve.
+func (r *Relay) UseACME(m *autocert.Manager) {
+	for _, c := range []*tls.Config{r.tlsCfg, r.webCfg} {
+		c.Certificates = nil
+		c.GetCertificate = m.GetCertificate
+	}
+	// The CA's validator has no client cert, so it gets a config without mTLS; handleDevice then drops it on ALPN.
+	r.acmeCfg = &tls.Config{GetCertificate: m.GetCertificate, NextProtos: []string{acme.ALPNProto}}
 }
 
 func (r *Relay) Serve(ln net.Listener) error {
@@ -112,8 +147,12 @@ func (r *Relay) handleDevice(c net.Conn) {
 		return
 	}
 	cs := tc.ConnectionState()
-	if cs.NegotiatedProtocol != mux.ALPN || len(cs.PeerCertificates) == 0 {
-		return // shortcut: no pairing web UI on connect.D yet, browsers just get closed
+	switch {
+	case cs.NegotiatedProtocol == "http/1.1" || cs.NegotiatedProtocol == "":
+		serveRelayPage(tc)
+		return
+	case cs.NegotiatedProtocol != mux.ALPN || len(cs.PeerCertificates) == 0:
+		return
 	}
 	id := DeviceID(cs.PeerCertificates[0])
 	h, err := mux.ReadHello(tc)
@@ -151,6 +190,31 @@ func (r *Relay) handleDevice(c net.Conn) {
 	}
 	r.mu.Unlock()
 	log.Printf("device %s offline: %v", id, s.Err())
+}
+
+const relayPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Homereach relay</title>
+<body style="font:17px/1.6 system-ui,sans-serif;max-width:36em;margin:4em auto;padding:0 1em">
+<h1>Homereach relay</h1>
+<p>This address is for devices, not browsers.</p>
+<p>If you were given a pairing link, paste it into your device's <b>Reach via Homereach</b> field.
+It works once and expires after 15 minutes.</p>
+<p><a href="https://homereach.dev">homereach.dev</a></p>
+`
+
+// serveRelayPage answers one browser request on connect.D with a static explanation. It never touches pairing state.
+func serveRelayPage(c net.Conn) {
+	req, err := http.ReadRequest(bufio.NewReader(c))
+	if err != nil {
+		return
+	}
+	body := relayPage
+	if req.Method == http.MethodHead {
+		body = ""
+	}
+	fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"+
+		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\n"+
+		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", len(relayPage), body)
 }
 
 func (r *Relay) onCtrl(s *mux.Session, p []byte) {
