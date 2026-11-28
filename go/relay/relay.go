@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -45,6 +46,11 @@ type Relay struct {
 	ca *acme.Client // set by IssueDeviceCerts
 
 	recheck   time.Duration // how often live sessions are checked against the store (unpairing)
+	limits    Limits
+	open      atomic.Int64
+	ipRate    *window
+	devRate   *window
+	ipBrowser *gauge
 	startOnce sync.Once
 
 	// Abuse is the operator's abuse contact email shown on the connect.D page; set before Serve.
@@ -52,6 +58,8 @@ type Relay struct {
 
 	mu         sync.Mutex
 	sessions   map[string]*mux.Session
+	usage      map[string]*usage
+	slots      map[string]*slots           // per device, sized by its HELLO max_streams
 	challenges map[string]*tls.Certificate // TLS-ALPN-01 certs for <id>.D while an order is pending
 	issuing    map[string]bool             // device IDs with an order in flight
 	issued     map[string]time.Time        // last successful issuance per device
@@ -63,6 +71,8 @@ func New(domain string, store Store, cert tls.Certificate) *Relay {
 		domain:     strings.ToLower(domain),
 		store:      store,
 		sessions:   map[string]*mux.Session{},
+		usage:      map[string]*usage{},
+		slots:      map[string]*slots{},
 		challenges: map[string]*tls.Certificate{},
 		issuing:    map[string]bool{},
 		issued:     map[string]time.Time{},
@@ -76,6 +86,7 @@ func New(domain string, store Store, cert tls.Certificate) *Relay {
 	}
 	r.tlsCfg.GetConfigForClient = r.configFor
 	r.recheck = time.Minute
+	r.SetLimits(DefaultLimits)
 	return r
 }
 
@@ -102,14 +113,44 @@ func (r *Relay) UseACME(m *autocert.Manager) {
 	r.acmeCfg = &tls.Config{GetCertificate: m.GetCertificate, NextProtos: []string{acme.ALPNProto}}
 }
 
+// SetLimits replaces DefaultLimits. Call before Serve.
+func (r *Relay) SetLimits(l Limits) {
+	r.limits = l
+	r.ipRate = newWindow(l.RateWindow, l.IPConnRate)
+	r.devRate = newWindow(l.RateWindow, l.DeviceConnRate)
+	r.ipBrowser = &gauge{max: l.IPBrowserConns, n: map[string]int{}}
+}
+
 func (r *Relay) Serve(ln net.Listener) error {
-	r.startOnce.Do(func() { go r.revokeLoop() })
+	r.startOnce.Do(func() {
+		go r.revokeLoop()
+		go r.usageLoop()
+	})
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return err
 		}
-		go r.handle(c)
+		if r.open.Load() >= r.limits.MaxConns || !r.ipRate.allow(ipOf(c.RemoteAddr())) {
+			c.Close() // before any TLS work, so floods stay cheap
+			continue
+		}
+		r.open.Add(1)
+		go func() {
+			defer r.open.Add(-1)
+			r.handle(c)
+		}()
+	}
+}
+
+func (r *Relay) usageLoop() {
+	for range time.Tick(time.Hour) {
+		r.mu.Lock()
+		all := maps.Clone(r.usage)
+		r.mu.Unlock()
+		for id, u := range all {
+			u.log(id, "last hour")
+		}
 	}
 }
 
@@ -162,19 +203,31 @@ func (r *Relay) handle(c net.Conn) {
 
 func (r *Relay) handleBrowser(id string, c net.Conn) {
 	r.mu.Lock()
-	s := r.sessions[id]
+	s, u, slots := r.sessions[id], r.usage[id], r.slots[id]
 	r.mu.Unlock()
-	if s == nil {
+	ip := ipOf(c.RemoteAddr())
+	if s == nil || !r.devRate.allow(id) || !r.ipBrowser.acquire(ip) {
 		c.Close()
 		return
 	}
+	defer r.ipBrowser.release(ip)
+	// The device never sees more concurrent streams than it declared: extra browsers wait here, where a
+	// queued connection costs almost nothing, instead of being refused like on the LAN.
+	wait := time.NewTimer(r.limits.QueueWait)
+	defer wait.Stop()
+	if !slots.acquire(ip, wait.C, s.Done()) {
+		c.Close()
+		return
+	}
+	defer slots.release(ip)
 	meta, _ := json.Marshal(map[string]string{"remote": c.RemoteAddr().String()})
 	st, err := s.Open(meta)
 	if err != nil {
 		c.Close()
 		return
 	}
-	pipe(c, st)
+	u.streams.Add(1)
+	pipe(c, st, r.limits.Idle, &u.in, &u.out)
 }
 
 func (r *Relay) handleDevice(c net.Conn) {
@@ -221,6 +274,10 @@ func (r *Relay) handleDevice(c net.Conn) {
 	r.mu.Lock()
 	old := r.sessions[id]
 	r.sessions[id] = s
+	r.slots[id] = newSlots(int(min(h.MaxStreams, 1024)))
+	if r.usage[id] == nil { // kept across a replaced session, so counts are not lost
+		r.usage[id] = &usage{}
+	}
 	r.mu.Unlock()
 	if old != nil {
 		old.GoAway(mux.GoReplaced)
@@ -228,11 +285,18 @@ func (r *Relay) handleDevice(c net.Conn) {
 	log.Printf("device %s online", id)
 	<-s.Done()
 	r.mu.Lock()
+	var u *usage
 	if r.sessions[id] == s {
 		delete(r.sessions, id)
+		delete(r.slots, id)
+		u = r.usage[id]
+		delete(r.usage, id)
 	}
 	r.mu.Unlock()
 	log.Printf("device %s offline: %v", id, s.Err())
+	if u != nil {
+		u.log(id, "session")
+	}
 }
 
 // relayPage borrows the homereach.dev look: same tokens, logo and type.
@@ -353,17 +417,40 @@ func (r *Relay) onCtrl(id string, s *mux.Session, p []byte) {
 }
 
 // pipe copies both ways between a browser connection and a stream, half-closing as each side finishes.
-func pipe(c net.Conn, st *mux.Stream) {
+// It closes both when no bytes move in either direction for idle (stalled or slowloris clients),
+// and counts bytes: in = browser to device, out = device to browser.
+func pipe(c net.Conn, st *mux.Stream, idle time.Duration, in, out *atomic.Int64) {
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		t := time.NewTicker(idle / 4)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if time.Since(time.Unix(0, last.Load())) > idle {
+					c.Close()
+					st.Close()
+					return
+				}
+			}
+		}
+	}()
+
 	errc := make(chan error, 2)
 	go func() {
-		_, err := io.Copy(st, c)
+		_, err := io.Copy(counter{st, in, &last}, c)
 		if err == nil {
 			err = st.CloseWrite()
 		}
 		errc <- err
 	}()
 	go func() {
-		_, err := io.Copy(c, st)
+		_, err := io.Copy(counter{c, out, &last}, st)
 		if cw, ok := c.(interface{ CloseWrite() error }); ok && err == nil {
 			err = cw.CloseWrite()
 		}

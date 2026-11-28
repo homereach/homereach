@@ -152,6 +152,10 @@ The relay reads the TLS ClientHello SNI without terminating:
 
 Port 80 only redirects to https.
 
+Relays SHOULD bound what one client or device can cost, using only what they can see: new connections per source IP, open browser connections per source IP, new browser connections per device (small devices have few streams), total open connections, and an idle timeout on browser streams (no bytes either way; the reference relay uses 2 min). Over-limit connections are closed before any TLS work.
+
+When a device already has `max_streams` streams open, the relay SHOULD hold further browser connections and OPEN them as streams free up (the reference relay waits up to 10 s), rather than refuse them. A queued connection costs the relay almost nothing, and the device never sees more concurrent TLS sessions than it declared; on the LAN it would have to refuse them. Since TLS is end to end, this bounds concurrency, not the number of requests. A freed slot SHOULD go to the waiting connection whose source IP holds the fewest slots, so a lone client can use every slot while a newcomer is served next. This is fairness for ordinary contention, not a security boundary: a client that keeps all its streams busy still blocks others until they end.
+
 Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no other label under `D` may have that shape. The relay MUST NOT request or accept a wildcard certificate for `*.D`: it would also be valid for `connect.D` and let its holder impersonate the control endpoint to devices.
 
 **`tls: "relay"` mode** (self-hosted only): the relay terminates browser TLS with its own cert for `<device-id>.D` and streams carry plaintext HTTP. Hosted relays MUST refuse it (`GOAWAY unauthorized`). That is what keeps "we never see plaintext" true.
@@ -161,6 +165,7 @@ Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no o
 - TLS server on streams: ECDSA P-256 serve cert, session tickets/resumption enabled, ALPN `http/1.1`.
 - The library MUST NOT expose the target unauthenticated by default. It ships an auth hook (HTTP basic auth at minimum) that integrators can replace or explicitly disable.
 - Tunneled requests are distinguishable from LAN requests (they arrive on a stream with a `remote` address), so integrators can require auth only for tunneled traffic.
+- Small devices: each browser stream is a full TLS server session on the device. With mbedTLS that is about 25–30 KB (a 16 KB input buffer, because browsers do not negotiate smaller records, plus output buffer and context), on top of about 35 KB for the relay session. A plain ESP32 with Wi-Fi up fits 2–3 streams; with PSRAM, 8–16. Declare `max_streams` from that budget and the relay queues the rest. Devices SHOULD time out TLS handshakes after about 10 s and close idle keep-alive connections after 5–10 s, so slots free up quickly; ESP-IDF's dynamic mbedTLS buffers reduce idle memory.
 - Integrator surface: one setting ("Reach via Homereach: <pairing URL>") and an on/off switch.
 - Every `<device-id>.D` is the same *site* to browsers until `D` is on the Public Suffix List, and on relays that never get listed. A page on another device can then set cookies for `.D`, and its requests to this device count as same-site, so `SameSite` cookies give no protection. Therefore:
   - Session cookies set by the library MUST use the `__Host-` prefix (`Secure`, `Path=/`, no `Domain`), which browsers do not let other subdomains set or overwrite. Integrator docs SHOULD say the same for their own cookies.
