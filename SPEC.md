@@ -148,6 +148,8 @@ The relay reads the TLS ClientHello SNI without terminating:
 
 Port 80 only redirects to https.
 
+Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no other label under `D` may have that shape. The relay MUST NOT request or accept a wildcard certificate for `*.D`: it would also be valid for `connect.D` and let its holder impersonate the control endpoint to devices.
+
 **`tls: "relay"` mode** (self-hosted only): the relay terminates browser TLS with its own cert for `<device-id>.D` and streams carry plaintext HTTP. Hosted relays MUST refuse it (`GOAWAY unauthorized`). That is what keeps "we never see plaintext" true.
 
 ## 8. Device requirements
@@ -162,6 +164,7 @@ Port 80 only redirects to https.
 - QUIC / WebSocket transports (stream semantics above are transport-independent).
 - HTTP/2 on the device.
 - Custom user domains.
+- Aliases (§11).
 - Relay-side auth, allowlists beyond TCP-level rate limiting.
 
 ## 10. Open issues
@@ -169,3 +172,17 @@ Port 80 only redirects to https.
 - **Let's Encrypt rate limits**: certs per registered domain per week cap device count. Put `D` on the Public Suffix List early.
 - **Abuse**: a phishing page on one device can get all of `D` flagged by browsers. PSL also helps; relay needs a per-device kill switch.
 - **CT monitoring**: who watches the logs for rogue certs (relay-independent tool? device dashboard?).
+
+## 11. Aliases (planned extension)
+
+An alias is an optional, human-chosen name for a device on a hosted relay, e.g. `greenhouse.D`. It is added on top of `<device-id>.D`, which never goes away.
+
+- **Format**: 3–25 characters of `[a-z0-9-]`, not starting or ending with `-`. The length keeps aliases disjoint from device IDs (§7).
+- **Reserved**: `connect`, `www`, `api`, `admin`, `mail`, `status`, `relay`, and any name the operator lists.
+- **Routing**: the relay maps alias → device ID before the SNI lookup in §7. One device MAY have several aliases; an alias points to exactly one device.
+- **Certificates**: each alias needs its own certificate, requested by the device like its ID name (§6), so TLS still terminates on the device.
+- **No reuse**: a released alias is never assigned to another device (or only after a long operator-defined hold). Otherwise the new holder receives old bookmarks and possibly typed credentials.
+- **Trust**: the ID name is bound to the device key (§1); an alias is only relay state. Clients that need key binding use the ID name.
+- **Privacy**: every certificate is public in CT logs, so an alias publishes its name. Random IDs stay the default; UIs MUST say this before an alias is created.
+- **Abuse**: operators need a blocklist of deceptive names (brands, "login", "secure"…) and a takedown process. Do not offer aliases on a relay domain that is not on the PSL.
+- **Delivery to the device**: TBD (a HELLO field, or a CTRL op pushed when aliases change).
