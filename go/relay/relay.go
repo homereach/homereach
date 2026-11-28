@@ -192,14 +192,56 @@ func (r *Relay) handleDevice(c net.Conn) {
 	log.Printf("device %s offline: %v", id, s.Err())
 }
 
-const relayPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+// relayPage borrows the homereach.dev look: same tokens, logo and type.
+const relayPage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Homereach relay</title>
-<body style="font:17px/1.6 system-ui,sans-serif;max-width:36em;margin:4em auto;padding:0 1em">
-<h1>Homereach relay</h1>
-<p>This address is for devices, not browsers.</p>
-<p>If you were given a pairing link, paste it into your device's <b>Reach via Homereach</b> field.
-It works once and expires after 15 minutes.</p>
-<p><a href="https://homereach.dev">homereach.dev</a></p>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M4 15 16 5l12 10v12H4z' fill='%232f6f5e'/><circle cx='16' cy='19' r='3.5' fill='white'/></svg>">
+<style>
+  :root { --bg: #fbfaf7; --surface: #ffffff; --text: #1d2321; --muted: #5d6662; --line: #e4e1da; --accent: #2f6f5e; --accent-soft: #e6f0ec; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121614; --surface: #1a1f1d; --text: #e8ece9; --muted: #9aa49f; --line: #2b322f; --accent: #6cc3a6; --accent-soft: #1e2d27; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 20px; }
+  nav { padding: 20px 0; }
+  .logo { font-weight: 700; font-size: 19px; color: var(--text); text-decoration: none; display: inline-flex; gap: 8px; align-items: center; }
+  main { padding: 56px 0; }
+  .status { display: inline-block; font-size: 13px; color: var(--accent); background: var(--accent-soft); padding: 4px 10px; border-radius: 99px; margin-bottom: 20px; }
+  h1 { font-size: clamp(32px, 6vw, 44px); line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 16px; }
+  .lead { font-size: 19px; color: var(--muted); margin: 0 0 32px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .card h2 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="logo" href="https://homereach.dev">
+      <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 15 16 5l12 10v12H4z" fill="var(--accent)"/><circle cx="16" cy="19" r="3.5" fill="var(--bg)"/></svg>
+      Homereach
+    </a>
+  </nav>
+  <main>
+    <span class="status">Relay</span>
+    <h1>This address is for devices.</h1>
+    <p class="lead">Your browser reached a Homereach relay. Devices connect here; there is nothing to see in a browser.</p>
+    <div class="card">
+      <h2>Got a pairing link?</h2>
+      <p>Paste it into your device's <b>Reach via Homereach</b> field. It works once and expires after 15 minutes. Opening it here did not use it up.</p>
+    </div>
+  </main>
+</div>
+<footer><div class="wrap">An open protocol for reaching your own devices · <a href="https://homereach.dev">homereach.dev</a></div></footer>
+</body>
+</html>
 `
 
 // serveRelayPage answers one browser request on connect.D with a static explanation. It never touches pairing state.
@@ -213,7 +255,7 @@ func serveRelayPage(c net.Conn) {
 		body = ""
 	}
 	fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"+
-		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\n"+
+		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\nReferrer-Policy: no-referrer\r\n"+
 		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", len(relayPage), body)
 }
 
