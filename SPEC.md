@@ -162,6 +162,9 @@ Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no o
 - The library MUST NOT expose the target unauthenticated by default. It ships an auth hook (HTTP basic auth at minimum) that integrators can replace or explicitly disable.
 - Tunneled requests are distinguishable from LAN requests (they arrive on a stream with a `remote` address), so integrators can require auth only for tunneled traffic.
 - Integrator surface: one setting ("Reach via Homereach: <pairing URL>") and an on/off switch.
+- Every `<device-id>.D` is the same *site* to browsers until `D` is on the Public Suffix List, and on relays that never get listed. A page on another device can then set cookies for `.D`, and its requests to this device count as same-site, so `SameSite` cookies give no protection. Therefore:
+  - Session cookies set by the library MUST use the `__Host-` prefix (`Secure`, `Path=/`, no `Domain`), which browsers do not let other subdomains set or overwrite. Integrator docs SHOULD say the same for their own cookies.
+  - State-changing requests (anything but GET/HEAD/OPTIONS) MUST be rejected unless the `Origin` header is absent or equals `https://<device-id>.D` (or an alias of this device). This applies whatever the auth method: browsers attach cached basic-auth credentials to cross-site form posts just as they do cookies.
 
 ## 9. Not in v1
 
