@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
+	"golang.org/x/text/language"
 
 	"github.com/homereach/homereach/go/mux"
 )
@@ -301,11 +302,11 @@ func (r *Relay) handleDevice(c net.Conn) {
 
 // relayPage borrows the homereach.dev look: same tokens, logo and type.
 const relayPage = `<!doctype html>
-<html lang="en">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Homereach relay</title>
+<title>{{title}}</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M4 15 16 5l12 10v12H4z' fill='%232f6f5e'/><circle cx='16' cy='19' r='3.5' fill='white'/></svg>">
 <style>
   :root { --bg: #fbfaf7; --surface: #ffffff; --text: #1d2321; --muted: #5d6662; --line: #e4e1da; --accent: #2f6f5e; --accent-soft: #e6f0ec; }
@@ -337,38 +338,72 @@ const relayPage = `<!doctype html>
     </a>
   </nav>
   <main>
-    <span class="status">Relay</span>
-    <h1>This address is for devices.</h1>
-    <p class="lead">Your browser reached a Homereach relay. Devices connect here; there is nothing to see in a browser.</p>
+    <span class="status">{{status}}</span>
+    <h1>{{h1}}</h1>
+    <p class="lead">{{lead}}</p>
     <div class="card">
-      <h2>Got a pairing link?</h2>
-      <p>Paste it into your device's <b>Reach via Homereach</b> field. It works once and expires after 15 minutes. Opening it here did not use it up.</p>
+      <h2>{{cardh}}</h2>
+      <p>{{cardp}}</p>
     </div>
   </main>
 </div>
-<footer><div class="wrap">An open protocol for reaching your own devices · <a href="https://homereach.dev">homereach.dev</a>{{abuse}}</div></footer>
+<footer><div class="wrap">{{footer}} · <a href="https://homereach.dev">homereach.dev</a>{{abuse}}</div></footer>
 </body>
 </html>
 `
 
-// serveRelayPage answers one browser request on connect.D with a static explanation. It never touches pairing state.
+// relayText is the connect.D page copy per language. Values are trusted HTML.
+var relayText = []map[string]string{
+	{
+		"lang":   "en",
+		"title":  "Homereach relay",
+		"status": "Relay",
+		"h1":     "This address is for devices.",
+		"lead":   "Your browser reached a Homereach relay. Devices connect here; there is nothing to see in a browser.",
+		"cardh":  "Got a pairing link?",
+		"cardp":  "Paste it into your device's <b>Reach via Homereach</b> field. It works once and expires after 15 minutes. Opening it here did not use it up.",
+		"footer": "An open protocol for reaching your own devices",
+		"abuse":  "Report abuse:",
+	},
+	{
+		"lang":   "fr",
+		"title":  "Relais Homereach",
+		"status": "Relais",
+		"h1":     "Cette adresse est réservée aux appareils.",
+		"lead":   "Votre navigateur a atteint un relais Homereach. Les appareils s'y connectent ; il n'y a rien à voir dans un navigateur.",
+		"cardh":  "Vous avez un lien d'appairage ?",
+		"cardp":  "Collez-le dans le champ <b>Accès via Homereach</b> de votre appareil. Il ne fonctionne qu'une fois et expire au bout de 15 minutes. L'avoir ouvert ici ne l'a pas consommé.",
+		"footer": "Un protocole ouvert pour accéder à vos propres appareils",
+		"abuse":  "Signaler un abus :",
+	},
+}
+
+var relayLangs = language.NewMatcher([]language.Tag{language.English, language.French}) // same order as relayText
+
+// serveRelayPage answers one browser request on connect.D with a static explanation in the browser's
+// language. It never touches pairing state.
 func (r *Relay) serveRelayPage(c net.Conn) {
 	req, err := http.ReadRequest(bufio.NewReader(c))
 	if err != nil {
 		return
 	}
-	page := strings.Replace(relayPage, "{{abuse}}", "", 1)
+	prefs, _, _ := language.ParseAcceptLanguage(req.Header.Get("Accept-Language"))
+	_, i, _ := relayLangs.Match(prefs...)
+	t := relayText[i]
+	abuse := ""
 	if r.Abuse != "" {
 		a := html.EscapeString(r.Abuse)
-		page = strings.Replace(relayPage, "{{abuse}}", ` · Report abuse: <a href="mailto:`+a+`">`+a+`</a>`, 1)
+		abuse = " · " + t["abuse"] + ` <a href="mailto:` + a + `">` + a + `</a>`
 	}
+	page := strings.NewReplacer("{{lang}}", t["lang"], "{{title}}", t["title"], "{{status}}", t["status"], "{{h1}}", t["h1"],
+		"{{lead}}", t["lead"], "{{cardh}}", t["cardh"], "{{cardp}}", t["cardp"], "{{footer}}", t["footer"], "{{abuse}}", abuse).Replace(relayPage)
 	body := page
 	if req.Method == http.MethodHead {
 		body = ""
 	}
-	fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"+
+	fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Language: %s\r\nVary: Accept-Language\r\n"+
 		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\nReferrer-Policy: no-referrer\r\n"+
-		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", len(page), body)
+		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", t["lang"], len(page), body)
 }
 
 // pairOrKnown reports whether device id may connect, pairing it with token if it is new.

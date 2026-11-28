@@ -237,6 +237,19 @@ func TestBrowserOnConnect(t *testing.T) {
 	if resp.StatusCode != 200 || !bytes.Contains(body, []byte("Homereach relay")) {
 		t.Fatalf("status %d body %q", resp.StatusCode, body)
 	}
+	for accept, want := range map[string]string{"": `lang="en"`, "fr-FR,fr;q=0.9,en;q=0.8": `lang="fr"`, "de-DE": `lang="en"`, "de,fr;q=0.5": `lang="fr"`} {
+		req, _ := http.NewRequest("GET", "https://connect.test.local/", nil)
+		req.Header.Set("Accept-Language", accept)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("Accept-Language %q: page is not %s", accept, want)
+		}
+	}
 	if ok, _ := store.ConsumeToken(context.Background(), tok); !ok {
 		t.Fatal("opening the link in a browser consumed the token")
 	}
