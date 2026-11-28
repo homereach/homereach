@@ -1,4 +1,4 @@
-package agent
+package device
 
 import (
 	"context"
@@ -23,7 +23,7 @@ func pool(c tls.Certificate) *x509.CertPool {
 }
 
 // Pair, serve through the relay with auth, restart from saved state, serve again.
-func TestAgentThroughRelay(t *testing.T) {
+func TestDeviceThroughRelay(t *testing.T) {
 	connect, err := loadOrCreate(filepath.Join(t.TempDir(), "connect.pem"), "connect.test.local")
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestAgentThroughRelay(t *testing.T) {
 		case err := <-errc:
 			t.Fatalf("Run returned early: %v", err)
 		case <-time.After(5 * time.Second):
-			t.Fatal("agent never came online")
+			t.Fatal("device never came online")
 		}
 		return "", nil
 	}
@@ -96,7 +96,7 @@ func TestAgentThroughRelay(t *testing.T) {
 			TLSClientConfig: &tls.Config{RootCAs: pool(serve)},
 		}}
 		var resp *http.Response
-		for i := 0; ; i++ { // the relay registers the session just after the agent sees its HELLO
+		for i := 0; ; i++ { // the relay registers the session just after the device sees its HELLO
 			resp, err = client.Get("https://" + host + "/")
 			if err == nil || i > 50 {
 				break

@@ -10,18 +10,18 @@ router, and browser TLS ends on the device itself: the relay only forwards encry
 browser ──TLS──▶ relay (SNI routing, no keys) ══mTLS session══ device (holds the TLS key)
 ```
 
-**Status: early development.** The protocol draft, a Go relay and a Go desktop agent work end to end.
-Not done yet: the ESP32 library, and public certificates for devices (SPEC §6), so browsers currently warn
-on device pages.
+**Status: early development.** The protocol draft, a Go relay and the `homereach` command (device side for desktops and hubs) work end to end,
+including Let's Encrypt certificates for devices (the relay orders them from a device CSR; the key stays on
+the device). Not done yet: the ESP32 library.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | [`SPEC.md`](SPEC.md) | Wire protocol v1 (draft): names, trust model, pairing, framing, relay behaviour |
-| `go/mux` | Session and stream multiplexing shared by relay and agent |
+| `go/mux` | Session and stream multiplexing shared by relay and device |
 | `go/relay`, `go/cmd/homereach-relay` | The relay |
-| `go/agent`, `go/cmd/homereach-agent` | Device side for desktops and hubs: exposes a local HTTP server |
+| `go/device`, `go/cmd/homereach` | Device side for desktops and hubs: exposes a local HTTP server |
 | [`deploy/`](deploy/README.md) | systemd unit and deploy script for a relay on a VM |
 
 ## Run your own relay
@@ -42,9 +42,9 @@ homereach-relay pair -domain D -data /var/lib/homereach
 ## Expose a local web server
 
 ```sh
-cd go && go build ./cmd/homereach-agent
+cd go && go build ./cmd/homereach
 
-HOMEREACH_AUTH=me:secret homereach-agent -target localhost:8080 -pair https://connect.D/pair/<token>
+HOMEREACH_AUTH=me:secret homereach -target localhost:8080 -pair https://connect.D/pair/<token>
 # online: https://<device-id>.D
 ```
 

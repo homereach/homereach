@@ -36,16 +36,24 @@ type Relay struct {
 	webCfg  *tls.Config // browsers that open a pairing link
 	acmeCfg *tls.Config // the CA validating connect.D, set by UseACME
 
-	mu       sync.Mutex
-	sessions map[string]*mux.Session
+	ca *acme.Client // set by IssueDeviceCerts
+
+	mu         sync.Mutex
+	sessions   map[string]*mux.Session
+	challenges map[string]*tls.Certificate // TLS-ALPN-01 certs for <id>.D while an order is pending
+	issuing    map[string]bool             // device IDs with an order in flight
+	issued     map[string]time.Time        // last successful issuance per device
 }
 
 // New makes a relay for domain that keeps devices and tokens in store; cert serves connect.<domain>.
 func New(domain string, store Store, cert tls.Certificate) *Relay {
 	r := &Relay{
-		domain:   strings.ToLower(domain),
-		store:    store,
-		sessions: map[string]*mux.Session{},
+		domain:     strings.ToLower(domain),
+		store:      store,
+		sessions:   map[string]*mux.Session{},
+		challenges: map[string]*tls.Certificate{},
+		issuing:    map[string]bool{},
+		issued:     map[string]time.Time{},
 		tlsCfg: &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			ClientAuth:   tls.RequireAnyClientCert, // identity = SPKI hash, no CA (SPEC §3)
@@ -99,7 +107,7 @@ func (r *Relay) online(id string) bool {
 
 func (r *Relay) handle(c net.Conn) {
 	c.SetDeadline(time.Now().Add(10 * time.Second))
-	sni, pc, err := peekSNI(c)
+	sni, protos, pc, err := peekHello(c)
 	if err != nil {
 		c.Close()
 		return
@@ -109,6 +117,10 @@ func (r *Relay) handle(c net.Conn) {
 		return
 	}
 	if id, ok := strings.CutSuffix(sni, "."+r.domain); ok && !strings.Contains(id, ".") {
+		if slices.Contains(protos, acme.ALPNProto) {
+			r.serveChallenge(sni, pc) // the CA validating a device cert order; never reaches the device
+			return
+		}
 		c.SetDeadline(time.Time{})
 		r.handleBrowser(id, pc)
 		return
@@ -172,7 +184,7 @@ func (r *Relay) handleDevice(c net.Conn) {
 		return
 	}
 	tc.SetDeadline(time.Time{})
-	s := mux.NewSession(tc, local, h, false, r.onCtrl)
+	s := mux.NewSession(tc, local, h, false, func(s *mux.Session, p []byte) { r.onCtrl(id, s, p) })
 
 	r.mu.Lock()
 	old := r.sessions[id]
@@ -273,20 +285,34 @@ func (r *Relay) pairOrKnown(id, token string) (bool, error) {
 	return true, r.store.AddDevice(ctx, id)
 }
 
-func (r *Relay) onCtrl(s *mux.Session, p []byte) {
+func (r *Relay) onCtrl(id string, s *mux.Session, p []byte) {
 	var m struct {
-		Op string          `json:"op"`
-		ID json.RawMessage `json:"id"`
+		Op  string          `json:"op"`
+		ID  json.RawMessage `json:"id"`
+		CSR string          `json:"csr"`
 	}
 	if json.Unmarshal(p, &m) != nil {
 		return
 	}
-	code := "unknown_op"
-	if m.Op == "cert" {
-		code = "unsupported" // shortcut: no ACME DNS-01 yet (SPEC §6); devices use self-signed serve certs until then
+	if m.Op != "cert" {
+		b, _ := json.Marshal(map[string]any{"op": "error", "id": m.ID, "code": "unknown_op"})
+		s.WriteCtrl(b)
+		return
 	}
-	b, _ := json.Marshal(map[string]any{"op": "error", "id": m.ID, "code": code})
-	s.WriteCtrl(b)
+	chain, err := r.deviceCert(id, m.CSR)
+	reply := map[string]any{"op": "cert", "id": m.ID, "chain": chain}
+	var ce *certError
+	if errors.As(err, &ce) {
+		reply = map[string]any{"op": "error", "id": m.ID, "code": ce.code, "msg": ce.msg}
+		log.Printf("device %s: cert: %s: %s", id, ce.code, ce.msg)
+	}
+	b, _ := json.Marshal(reply)
+	if s.WriteCtrl(b) == nil && err == nil {
+		r.mu.Lock()
+		r.issued[id] = time.Now()
+		r.mu.Unlock()
+		log.Printf("device %s: cert issued", id)
+	}
 }
 
 // pipe copies both ways between a browser connection and a stream, half-closing as each side finishes.
@@ -321,21 +347,22 @@ func DeviceID(cert *x509.Certificate) string {
 	return strings.ToLower(b32.EncodeToString(sum[:]))[:26]
 }
 
-// peekSNI reads the TLS ClientHello without answering it, then hands back a conn that replays it.
-func peekSNI(c net.Conn) (string, net.Conn, error) {
+// peekHello reads the TLS ClientHello without answering it (SNI and ALPN offers), then hands back a conn that replays it.
+func peekHello(c net.Conn) (string, []string, net.Conn, error) {
 	var buf bytes.Buffer
 	var sni string
+	var protos []string
 	errPeeked := errors.New("peeked")
 	tls.Server(readOnlyConn{c, io.TeeReader(c, &buf)}, &tls.Config{
 		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
-			sni = h.ServerName
+			sni, protos = h.ServerName, h.SupportedProtos
 			return nil, errPeeked
 		},
 	}).Handshake()
 	if sni == "" {
-		return "", nil, errors.New("no SNI")
+		return "", nil, nil, errors.New("no SNI")
 	}
-	return strings.ToLower(sni), &prefixConn{c, io.MultiReader(&buf, c)}, nil
+	return strings.ToLower(sni), protos, &prefixConn{c, io.MultiReader(&buf, c)}, nil
 }
 
 type readOnlyConn struct {

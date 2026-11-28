@@ -1,7 +1,7 @@
-// homereach-agent exposes a local HTTP server through a Homereach relay.
+// homereach exposes a local HTTP server through a Homereach relay.
 //
-//	HOMEREACH_AUTH=me:secret homereach-agent -target 127.0.0.1:8123 -pair https://connect.example.com/pair/<token>   # first run
-//	HOMEREACH_AUTH=me:secret homereach-agent -target 127.0.0.1:8123                                                   # afterwards
+//	HOMEREACH_AUTH=me:secret homereach -target 127.0.0.1:8123 -pair https://connect.example.com/pair/<token>   # first run
+//	HOMEREACH_AUTH=me:secret homereach -target 127.0.0.1:8123                                                  # afterwards
 package main
 
 import (
@@ -15,12 +15,12 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/homereach/homereach/go/agent"
+	"github.com/homereach/homereach/go/device"
 )
 
 func main() {
 	confDir, _ := os.UserConfigDir()
-	cfg := agent.Config{}
+	cfg := device.Config{}
 	flag.StringVar(&cfg.Target, "target", "", "local HTTP server to expose, host:port")
 	flag.StringVar(&cfg.PairURL, "pair", "", "pairing URL from the relay (first run only)")
 	flag.StringVar(&cfg.Auth, "auth", os.Getenv("HOMEREACH_AUTH"), "basic auth user:pass (prefer the HOMEREACH_AUTH env var)")
@@ -47,7 +47,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := agent.Run(ctx, cfg); err != nil {
+	if err := device.Run(ctx, cfg); err != nil {
 		log.Fatal(err)
 	}
 }

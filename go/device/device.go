@@ -1,6 +1,6 @@
-// Package agent is the device side of Homereach for desktops and hubs: it pairs with a relay,
+// Package device is the device side of Homereach for desktops and hubs: it pairs with a relay,
 // keeps one session open, and serves a local HTTP target to browsers behind basic auth.
-package agent
+package device
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/homereach/homereach/go/mux"
@@ -102,7 +104,7 @@ func connectOnce(ctx context.Context, cfg Config, host string, ident tls.Certifi
 	if err != nil {
 		return false, err
 	}
-	local := mux.Hello{Window: 256 << 10, MaxStreams: 32, MaxFrame: 16 << 10, TLS: "device", Pair: *token, SW: "homereach-agent"}
+	local := mux.Hello{Window: 256 << 10, MaxStreams: 32, MaxFrame: 16 << 10, TLS: "device", Pair: *token, SW: "homereach"}
 	c.SetDeadline(time.Now().Add(15 * time.Second))
 	if err := mux.WriteHello(c, local); err != nil {
 		c.Close()
@@ -116,13 +118,26 @@ func connectOnce(ctx context.Context, cfg Config, host string, ident tls.Certifi
 	c.SetDeadline(time.Time{})
 	*token = "" // the relay knows us now
 
-	// shortcut: self-signed serve cert, so browsers warn; switch to the CTRL "cert" flow once the relay does ACME (SPEC §6).
-	serve, err := loadOrCreate(filepath.Join(cfg.StateDir, "serve.pem"), peer.Hostname)
+	// Self-signed until the relay gets us a public certificate (keepCert).
+	servePath := filepath.Join(cfg.StateDir, "serve.pem")
+	serve, err := loadOrCreate(servePath, peer.Hostname)
 	if err != nil {
 		c.Close()
 		return false, err
 	}
-	s := mux.NewSession(c.(*tls.Conn), local, peer, true, nil)
+	var cur atomic.Pointer[tls.Certificate]
+	cur.Store(&serve)
+	replies := make(chan ctrlReply, 1)
+	s := mux.NewSession(c.(*tls.Conn), local, peer, true, func(_ *mux.Session, p []byte) {
+		var m ctrlReply
+		if json.Unmarshal(p, &m) == nil {
+			select {
+			case replies <- m:
+			default: // nobody waiting: stale reply
+			}
+		}
+	})
+	go keepCert(s, servePath, peer.Hostname, &cur, replies)
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -134,7 +149,10 @@ func connectOnce(ctx context.Context, cfg Config, host string, ident tls.Certifi
 		cfg.OnOnline(peer.Hostname)
 	}
 	srv := &http.Server{Handler: handler}
-	srv.Serve(tls.NewListener(s, &tls.Config{Certificates: []tls.Certificate{serve}, NextProtos: []string{"http/1.1"}}))
+	srv.Serve(tls.NewListener(s, &tls.Config{
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cur.Load(), nil },
+		NextProtos:     []string{"http/1.1"},
+	}))
 	<-s.Done()
 	return true, s.Err()
 }

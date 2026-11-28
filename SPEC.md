@@ -132,7 +132,8 @@ CTRL payloads are JSON objects with `op` and an `id` chosen by the requester; re
 ```
 
 - The CSR MUST be for the serve key (ECDSA P-256) with exactly one SAN: `<device-id>.D`. The relay rejects anything else.
-- The relay obtains the cert via ACME DNS-01 (it controls `D`'s DNS). This may take a minute; the reply is asynchronous.
+- The relay obtains the cert from an ACME CA with the **TLS-ALPN-01** challenge, answered by the relay itself: it already reads the ClientHello of every connection to `<device-id>.D`, so a connection offering ALPN `acme-tls/1` while an order is pending gets the relay's challenge certificate (§7). No DNS API, no port 80, and the serve key never leaves the device. This may take a minute; the reply is asynchronous.
+- Error codes: `bad_csr`, `busy` (an order for this device is in flight), `rate_limited` (relays SHOULD cap issuance per device, e.g. one per 24 h, so one device cannot burn the domain's CA quota), `ca_error`, `unsupported` (relay does not issue certs; the device keeps a self-signed one).
 - The device requests a cert after first HELLO if it has none, and renews when less than 1/3 of the lifetime remains.
 - Unknown `op` → `{"op":"error","code":"unknown_op"}`, never GOAWAY.
 
@@ -143,6 +144,7 @@ The relay reads the TLS ClientHello SNI without terminating:
 | SNI | Action |
 |---|---|
 | `connect.D` | Terminate TLS: device control session (ALPN `homereach/1`) or pairing web UI |
+| `<device-id>.D` with ALPN `acme-tls/1` | Terminate with the pending TLS-ALPN-01 challenge cert (§6), else close. Never forwarded |
 | `<device-id>.D`, device online | OPEN a stream, pipe raw bytes both ways (including the ClientHello already read) |
 | anything else / offline / none | Close the TCP connection |
 
