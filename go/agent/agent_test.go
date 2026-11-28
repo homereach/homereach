@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"homereach/relay"
+	"github.com/homereach/homereach/go/relay"
 )
 
 func pool(c tls.Certificate) *x509.CertPool {
@@ -28,7 +28,8 @@ func TestAgentThroughRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := relay.New("test.local", t.TempDir(), connect)
+	store := relay.NewFileStore(t.TempDir())
+	r := relay.New("test.local", store, connect)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +45,7 @@ func TestAgentThroughRelay(t *testing.T) {
 	}))
 	defer target.Close()
 
-	tok, err := r.NewToken()
+	tok, err := store.NewToken()
 	if err != nil {
 		t.Fatal(err)
 	}

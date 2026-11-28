@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"homereach/mux"
+	"github.com/homereach/homereach/go/mux"
 )
 
 type Config struct {

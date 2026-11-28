@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"homereach/agent"
+	"github.com/homereach/homereach/go/agent"
 )
 
 func main() {

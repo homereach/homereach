@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -15,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"homereach/mux"
+	"github.com/homereach/homereach/go/mux"
 )
 
 func selfSigned(t *testing.T, dns string) (tls.Certificate, *x509.Certificate) {
@@ -47,16 +48,17 @@ func pool(c *x509.Certificate) *x509.CertPool {
 	return p
 }
 
-func startRelay(t *testing.T) (*Relay, string, *x509.CertPool) {
+func startRelay(t *testing.T) (*Relay, *FileStore, string, *x509.CertPool) {
 	cert, leaf := selfSigned(t, "connect.test.local")
-	r := New("test.local", t.TempDir(), cert)
+	store := NewFileStore(t.TempDir())
+	r := New("test.local", store, cert)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
 	go r.Serve(ln)
-	return r, ln.Addr().String(), pool(leaf)
+	return r, store, ln.Addr().String(), pool(leaf)
 }
 
 func dialDevice(addr string, roots *x509.CertPool, ident tls.Certificate, h mux.Hello) (*tls.Conn, mux.Hello, error) {
@@ -73,10 +75,10 @@ func dialDevice(addr string, roots *x509.CertPool, ident tls.Certificate, h mux.
 
 // A paired device serves HTTPS through the relay; 1 MiB each way exercises the small device window.
 func TestEndToEnd(t *testing.T) {
-	r, addr, roots := startRelay(t)
+	r, store, addr, roots := startRelay(t)
 	ident, identLeaf := selfSigned(t, "")
 	id := DeviceID(identLeaf)
-	tok, err := r.NewToken()
+	tok, err := store.NewToken()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +129,7 @@ func TestEndToEnd(t *testing.T) {
 
 // Unknown devices need a token, and a token works once.
 func TestPairingRules(t *testing.T) {
-	r, addr, roots := startRelay(t)
+	_, store, addr, roots := startRelay(t)
 	h := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 4096}
 
 	a, _ := selfSigned(t, "")
@@ -135,7 +137,7 @@ func TestPairingRules(t *testing.T) {
 		t.Fatal("unpaired device without token was accepted")
 	}
 
-	tok, _ := r.NewToken()
+	tok, _ := store.NewToken()
 	h.Pair = tok
 	c, _, err := dialDevice(addr, roots, a, h)
 	if err != nil {
@@ -158,8 +160,8 @@ func TestPairingRules(t *testing.T) {
 
 // A browser opening a pairing link gets an explanation page, not a TLS error, and the token survives.
 func TestBrowserOnConnect(t *testing.T) {
-	r, addr, roots := startRelay(t)
-	tok, _ := r.NewToken()
+	_, store, addr, roots := startRelay(t)
+	tok, _ := store.NewToken()
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
@@ -175,7 +177,42 @@ func TestBrowserOnConnect(t *testing.T) {
 	if resp.StatusCode != 200 || !bytes.Contains(body, []byte("Homereach relay")) {
 		t.Fatalf("status %d body %q", resp.StatusCode, body)
 	}
-	if !r.consumeToken(tok) {
+	if ok, _ := store.ConsumeToken(context.Background(), tok); !ok {
 		t.Fatal("opening the link in a browser consumed the token")
+	}
+}
+
+type brokenStore struct{}
+
+func (brokenStore) Known(context.Context, string) (bool, error) { return false, errors.New("db down") }
+func (brokenStore) ConsumeToken(context.Context, string) (bool, error) {
+	return false, errors.New("db down")
+}
+func (brokenStore) AddDevice(context.Context, string) error { return errors.New("db down") }
+
+// A store outage tells the device to retry (internal), never that it is unauthorized,
+// which would make it give up and require pairing again.
+func TestStoreErrorIsNotUnauthorized(t *testing.T) {
+	cert, leaf := selfSigned(t, "connect.test.local")
+	r := New("test.local", brokenStore{}, cert)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go r.Serve(ln)
+
+	ident, _ := selfSigned(t, "")
+	_, _, err = dialDevice(ln.Addr().String(), pool(leaf), ident, mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 4096})
+	var ga mux.GoAwayError
+	if !errors.As(err, &ga) || ga.Code != mux.GoInternal {
+		t.Fatalf("got %v, want GOAWAY internal", err)
+	}
+}
+
+// The ALPN string is wire protocol (SPEC §5); both sides using the same wrong constant would pass every other test.
+func TestALPNMatchesSpec(t *testing.T) {
+	if mux.ALPN != "homereach/1" {
+		t.Fatalf("ALPN %q, SPEC says homereach/1", mux.ALPN)
 	}
 }

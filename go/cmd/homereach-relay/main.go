@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	"homereach/relay"
+	"github.com/homereach/homereach/go/relay"
 )
 
 func main() {
@@ -28,7 +28,7 @@ func main() {
 		if *domain == "" {
 			log.Fatal("-domain is required")
 		}
-		tok, err := relay.New(*domain, *data, tls.Certificate{}).NewToken()
+		tok, err := relay.NewFileStore(*data).NewToken()
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func main() {
 			Email:      *email,
 		}
 	}
-	r := relay.New(*domain, *data, cert)
+	r := relay.New(*domain, relay.NewFileStore(*data), cert)
 	if m != nil {
 		r.UseACME(m)
 	}

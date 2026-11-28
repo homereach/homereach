@@ -13,7 +13,7 @@ import (
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
-	"homereach/mux"
+	"github.com/homereach/homereach/go/mux"
 )
 
 // With UseACME, devices still get mTLS on connect.D (cert served from the autocert cache),
@@ -28,7 +28,8 @@ func TestUseACME(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := New("test.local", t.TempDir(), tls.Certificate{})
+	store := NewFileStore(t.TempDir())
+	r := New("test.local", store, tls.Certificate{})
 	r.UseACME(&autocert.Manager{Prompt: autocert.AcceptTOS, Cache: autocert.DirCache(cache), HostPolicy: autocert.HostWhitelist("connect.test.local")})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -38,7 +39,7 @@ func TestUseACME(t *testing.T) {
 	go r.Serve(ln)
 	addr := ln.Addr().String()
 
-	tok, _ := r.NewToken()
+	tok, _ := store.NewToken()
 	ident, _ := selfSigned(t, "")
 	c, peer, err := dialDevice(addr, pool(leaf), ident, mux.Hello{Window: 1 << 16, MaxStreams: 4, MaxFrame: 4096, TLS: "device", Pair: tok})
 	if err != nil {

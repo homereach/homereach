@@ -4,7 +4,7 @@ package relay
 import (
 	"bufio"
 	"bytes"
-	"crypto/rand"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -16,9 +16,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -27,31 +24,27 @@ import (
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
-	"homereach/mux"
+	"github.com/homereach/homereach/go/mux"
 )
 
-const tokenTTL = 15 * time.Minute
-
-var (
-	b32     = base32.StdEncoding.WithPadding(base32.NoPadding)
-	tokenRe = regexp.MustCompile(`^[a-z2-7]{26}$`)
-)
+var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 type Relay struct {
-	domain, dataDir string
-	tlsCfg          *tls.Config // devices: mTLS, ALPN homereach/1
-	webCfg          *tls.Config // browsers that open a pairing link
-	acmeCfg         *tls.Config // the CA validating connect.D, set by UseACME
+	domain  string
+	store   Store
+	tlsCfg  *tls.Config // devices: mTLS, ALPN homereach/1
+	webCfg  *tls.Config // browsers that open a pairing link
+	acmeCfg *tls.Config // the CA validating connect.D, set by UseACME
 
 	mu       sync.Mutex
 	sessions map[string]*mux.Session
 }
 
-// New makes a relay for domain; cert serves connect.<domain>. A zero cert is fine for NewToken only.
-func New(domain, dataDir string, cert tls.Certificate) *Relay {
+// New makes a relay for domain that keeps devices and tokens in store; cert serves connect.<domain>.
+func New(domain string, store Store, cert tls.Certificate) *Relay {
 	r := &Relay{
 		domain:   strings.ToLower(domain),
-		dataDir:  dataDir,
+		store:    store,
 		sessions: map[string]*mux.Session{},
 		tlsCfg: &tls.Config{
 			Certificates: []tls.Certificate{cert},
@@ -161,8 +154,14 @@ func (r *Relay) handleDevice(c net.Conn) {
 	}
 	// Only passthrough is implemented; "relay" TLS mode is refused (SPEC §7).
 	authorized := h.TLS == "" || h.TLS == "device"
-	if authorized && !r.known(id) {
-		authorized = h.Pair != "" && r.consumeToken(h.Pair) && r.addDevice(id) == nil
+	if authorized {
+		var err error
+		if authorized, err = r.pairOrKnown(id, h.Pair); err != nil {
+			// A store outage must not look like "unauthorized": devices give up on that and need re-pairing.
+			log.Printf("device %s: store: %v", id, err)
+			mux.WriteGoAway(tc, mux.GoInternal)
+			return
+		}
 	}
 	if !authorized {
 		mux.WriteGoAway(tc, mux.GoUnauthorized)
@@ -259,6 +258,21 @@ func serveRelayPage(c net.Conn) {
 		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", len(relayPage), body)
 }
 
+// pairOrKnown reports whether device id may connect, pairing it with token if it is new.
+func (r *Relay) pairOrKnown(id, token string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	known, err := r.store.Known(ctx, id)
+	if known || err != nil || token == "" {
+		return known, err
+	}
+	ok, err := r.store.ConsumeToken(ctx, token)
+	if !ok || err != nil {
+		return false, err
+	}
+	return true, r.store.AddDevice(ctx, id)
+}
+
 func (r *Relay) onCtrl(s *mux.Session, p []byte) {
 	var m struct {
 		Op string          `json:"op"`
@@ -305,48 +319,6 @@ func pipe(c net.Conn, st *mux.Stream) {
 func DeviceID(cert *x509.Certificate) string {
 	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	return strings.ToLower(b32.EncodeToString(sum[:]))[:26]
-}
-
-// State is plain files so the `pair` CLI and the server can share it without locking:
-// data/tokens/<token> (mtime = issue time) and data/devices/<id>.
-
-// NewToken issues a single-use pairing token.
-func (r *Relay) NewToken() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	tok := strings.ToLower(b32.EncodeToString(b[:]))
-	dir := filepath.Join(r.dataDir, "tokens")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	return tok, os.WriteFile(filepath.Join(dir, tok), nil, 0o600)
-}
-
-func (r *Relay) consumeToken(tok string) bool {
-	if !tokenRe.MatchString(tok) { // untrusted input becomes a path
-		return false
-	}
-	p := filepath.Join(r.dataDir, "tokens", tok)
-	fi, err := os.Stat(p)
-	if err != nil || os.Remove(p) != nil { // Remove fails if someone else consumed it first
-		return false
-	}
-	return time.Since(fi.ModTime()) < tokenTTL
-}
-
-func (r *Relay) known(id string) bool {
-	_, err := os.Stat(filepath.Join(r.dataDir, "devices", id))
-	return err == nil
-}
-
-func (r *Relay) addDevice(id string) error {
-	dir := filepath.Join(r.dataDir, "devices")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, id), nil, 0o600)
 }
 
 // peekSNI reads the TLS ClientHello without answering it, then hands back a conn that replays it.
