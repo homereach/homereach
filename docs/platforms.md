@@ -1,0 +1,48 @@
+# Device platforms
+
+Where the device side of Homereach runs, in priority order. Ranked by reach for the effort.
+
+## Architecture: one C core, thin adapters
+
+The protocol logic (multiplexing, HELLO, pairing, the CTRL certificate request) lives in a portable C core
+that does no I/O itself. Each platform supplies a small adapter:
+
+| Adapter piece | Example on ESP-IDF |
+|---|---|
+| TCP sockets | lwIP sockets |
+| TLS client (relay session) and server (browser streams) | mbedTLS |
+| Key and state storage | NVS, encrypted flash recommended (SPEC §3) |
+| RNG with real entropy | hardware RNG with Wi-Fi up or `bootloader_random_enable()` (SPEC §3) |
+| Timers | esp_timer / FreeRTOS |
+
+After ESP32, each new platform is an adapter of a few hundred lines instead of a port.
+The Go implementation (`go/device`) stays the reference, and the live relay is the conformance target.
+
+## Priorities
+
+| # | Platform | Why | Effort |
+|---|---|---|---|
+| 1 | **ESP32 family (ESP-IDF)** + an **Arduino-ESP32 wrapper** | Largest maker and hobbyist base. S3 with PSRAM for richer UIs; C3/C6 as cheap RISC-V parts (C6: Wi-Fi 6, Thread). The Arduino wrapper reaches the hobbyist long tail almost for free. | Large: builds the C core |
+| 2 | **Linux devices** via the Go `homereach` binary | Raspberry Pi, NAS, OpenWrt routers, industrial gateways. Work is cross-compiling (arm, arm64, mips) and packaging: Docker image, `.deb`, OpenWrt package, and a **Home Assistant add-on**, which goes straight at Nabu Casa's remote-access offer. | Small: the code exists |
+| 3 | **Raspberry Pi Pico W / Pico 2 W** (pico-sdk) | Big hobbyist presence; lwIP and mbedTLS ship with the SDK; Pico 2 W's 520 KB RAM is comfortable. | Adapter on the C core |
+| 4 | **Zephyr RTOS** | One adapter covers Nordic (nRF7002 Wi-Fi), NXP, ST and more. Where professional makers building commercial products are: the paying segment. | Adapter on the C core |
+| 5 | **Rust crate** | `std` for Linux products embedding it in their own software; `esp-idf-svc` or Embassy for ESP32. Shares protocol test vectors with Go. | Medium |
+
+Plan for 1 and 2 in parallel: the ESP32 library is the product; Linux packaging is cheap and puts
+Homereach in front of the right audience (Home Assistant) while the ESP32 library matures.
+
+## Later, on demand
+
+- **STM32 + Ethernet** (lwIP + mbedTLS): industrial and building automation.
+- **Nordic nRF91 (cellular)**: outbound tunnels suit carrier NAT well, but data cost and battery life clash
+  with an always-open session and 30 s PINGs; needs a sleep-friendly mode first.
+- **Cheap Wi-Fi SoCs** (Beken BK72xx, Realtek RTL87xx via LibreTiny): Tuya-class plugs, mostly for
+  hobbyists who re-flash them.
+- **MicroPython**: a C module on the core, for the ESP32 and Pico crowd.
+
+## Sizing reminder
+
+Each browser stream is a full TLS server session on the device (SPEC §8): about 25–30 KB with mbedTLS,
+plus about 35 KB for the relay session. A plain ESP32 fits 2–3 streams, with PSRAM 8–16. Devices declare
+`max_streams` from that budget; the relay queues the rest. These are estimates until the ESP32 library
+measures them.
