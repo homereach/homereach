@@ -23,12 +23,13 @@ The Go implementation (`go/device`) stays the reference, and the live relay is t
 | # | Platform | Why | Effort |
 |---|---|---|---|
 | 1 | **ESP32 family (ESP-IDF)** + an **Arduino-ESP32 wrapper** | Largest maker and hobbyist base. S3 with PSRAM for richer UIs; C3/C6 as cheap RISC-V parts (C6: Wi-Fi 6, Thread). The Arduino wrapper reaches the hobbyist long tail almost for free. | Large: builds the C core |
+| 1b | **ESPHome external component** (wraps the ESP-IDF library) | How the Home Assistant crowd builds ESP32 devices. Gives remote access to the device's own `web_server` UI with no Home Assistant and no port forwarding. ESP32 only (ESP8266 lacks the RAM for a TLS server per stream); ESPHome configs often run BLE and displays too, so expect `max_streams` 1–2 on plain ESP32, more on S3 with PSRAM. Does not carry ESPHome's native API (port 6053); Home Assistant users reach that through the add-on (2). Ship as an external component first; upstreaming into ESPHome core comes later, once there's usage, arguing open protocol and self-hostable relay. | Small: YAML schema + thin C++ wrapper |
 | 2 | **Linux devices** via the Go `homereach` binary | Raspberry Pi, NAS, OpenWrt routers, industrial gateways. Work is cross-compiling (arm, arm64, mips) and packaging: Docker image, `.deb`, OpenWrt package, and a **Home Assistant add-on**, which goes straight at Nabu Casa's remote-access offer. | Small: the code exists |
 | 3 | **Raspberry Pi Pico W / Pico 2 W** (pico-sdk) | Big hobbyist presence; lwIP and mbedTLS ship with the SDK; Pico 2 W's 520 KB RAM is comfortable. | Adapter on the C core |
 | 4 | **Zephyr RTOS** | One adapter covers Nordic (nRF7002 Wi-Fi), NXP, ST and more. Where professional makers building commercial products are: the paying segment. | Adapter on the C core |
 | 5 | **Rust crate** | `std` for Linux products embedding it in their own software; `esp-idf-svc` or Embassy for ESP32. Shares protocol test vectors with Go. | Medium |
 
-Plan for 1 and 2 in parallel: the ESP32 library is the product; Linux packaging is cheap and puts
+Plan for 1 (then 1b) and 2 in parallel: the ESP32 library is the product; Linux packaging is cheap and puts
 Homereach in front of the right audience (Home Assistant) while the ESP32 library matures.
 
 ## Later, on demand
