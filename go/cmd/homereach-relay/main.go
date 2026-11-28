@@ -3,6 +3,7 @@
 //	homereach-relay -domain example.com -email you@example.com              # serve :443, Let's Encrypt cert for connect.example.com
 //	homereach-relay -domain example.com -cert connect.pem -key connect.key   # serve :443 with your own cert
 //	homereach-relay pair -domain example.com                                 # print a pairing URL
+//	homereach-relay unpair <device-id>                                       # remove a device, disconnect it
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -28,6 +30,20 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "unpair" {
+		fs := flag.NewFlagSet("unpair", flag.ExitOnError)
+		data := fs.String("data", "data", "state directory")
+		fs.Parse(os.Args[2:])
+		if fs.NArg() != 1 {
+			log.Fatal("usage: homereach-relay unpair -data DIR <device-id or hostname>")
+		}
+		id, _, _ := strings.Cut(strings.ToLower(fs.Arg(0)), ".") // accept the full hostname too
+		if err := relay.NewFileStore(*data).RemoveDevice(id); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("unpaired %s; a running relay disconnects it within a minute\n", id)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "pair" {
 		fs := flag.NewFlagSet("pair", flag.ExitOnError)
 		domain := fs.String("domain", "", "relay domain D")
@@ -50,6 +66,7 @@ func main() {
 	keyFile := flag.String("key", "", "TLS key for connect.D")
 	email := flag.String("email", "", "contact for Let's Encrypt expiry and policy notices")
 	data := flag.String("data", "data", "state directory")
+	abuse := flag.String("abuse", "", "abuse contact email shown on the connect.D page")
 	deviceCerts := flag.Bool("device-certs", true, "get Let's Encrypt certificates for devices (SPEC §6)")
 	flag.Parse()
 	if *domain == "" || (*certFile == "") != (*keyFile == "") {
@@ -72,6 +89,7 @@ func main() {
 		}
 	}
 	r := relay.New(*domain, relay.NewFileStore(*data), cert)
+	r.Abuse = *abuse
 	if m != nil {
 		r.UseACME(m)
 	}

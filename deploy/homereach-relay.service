@@ -7,7 +7,7 @@ Wants=network-online.target
 User=homereach
 StateDirectory=homereach
 StateDirectoryMode=0700
-ExecStart=/usr/local/bin/homereach-relay -domain d.homereach.app -data /var/lib/homereach
+ExecStart=/usr/local/bin/homereach-relay -domain d.homereach.app -data /var/lib/homereach -abuse abuse@homereach.dev
 Restart=always
 RestartSec=2
 # one socket per device session plus one per browser stream

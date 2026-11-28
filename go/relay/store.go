@@ -81,6 +81,18 @@ func (s *FileStore) Known(_ context.Context, id string) (bool, error) {
 	return err == nil, err
 }
 
+// RemoveDevice unpairs a device. A live session ends within the relay's recheck interval.
+func (s *FileStore) RemoveDevice(id string) error {
+	if !idRe.MatchString(id) {
+		return fmt.Errorf("invalid device id %q", id)
+	}
+	err := os.Remove(filepath.Join(s.Dir, "devices", id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("device %s is not paired", id)
+	}
+	return err
+}
+
 func (s *FileStore) AddDevice(_ context.Context, id string) error {
 	if !idRe.MatchString(id) {
 		return fmt.Errorf("invalid device id %q", id)

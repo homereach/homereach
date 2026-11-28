@@ -29,6 +29,9 @@ deploy/deploy.sh root@<reserved-ip>
 # pairing link for a new device
 sudo -u homereach homereach-relay pair -domain d.homereach.app -data /var/lib/homereach
 
+# remove a device (ID or full hostname); its live session ends within a minute
+sudo -u homereach homereach-relay unpair -data /var/lib/homereach <device-id>
+
 journalctl -u homereach-relay -f
 ```
 

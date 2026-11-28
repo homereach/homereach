@@ -12,8 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"regexp"
@@ -42,6 +44,12 @@ type Relay struct {
 
 	ca *acme.Client // set by IssueDeviceCerts
 
+	recheck   time.Duration // how often live sessions are checked against the store (unpairing)
+	startOnce sync.Once
+
+	// Abuse is the operator's abuse contact email shown on the connect.D page; set before Serve.
+	Abuse string
+
 	mu         sync.Mutex
 	sessions   map[string]*mux.Session
 	challenges map[string]*tls.Certificate // TLS-ALPN-01 certs for <id>.D while an order is pending
@@ -67,6 +75,7 @@ func New(domain string, store Store, cert tls.Certificate) *Relay {
 		webCfg: &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12},
 	}
 	r.tlsCfg.GetConfigForClient = r.configFor
+	r.recheck = time.Minute
 	return r
 }
 
@@ -94,12 +103,31 @@ func (r *Relay) UseACME(m *autocert.Manager) {
 }
 
 func (r *Relay) Serve(ln net.Listener) error {
+	r.startOnce.Do(func() { go r.revokeLoop() })
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return err
 		}
 		go r.handle(c)
+	}
+}
+
+// revokeLoop ends live sessions of devices that were unpaired (removed from the store) since they connected.
+func (r *Relay) revokeLoop() {
+	for range time.Tick(r.recheck) {
+		r.mu.Lock()
+		live := maps.Clone(r.sessions)
+		r.mu.Unlock()
+		for id, s := range live {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			known, err := r.store.Known(ctx, id)
+			cancel()
+			if err == nil && !known { // on a store error, keep the session: an outage is not a revocation
+				log.Printf("device %s unpaired, disconnecting", id)
+				s.GoAway(mux.GoUnauthorized)
+			}
+		}
 	}
 }
 
@@ -158,7 +186,7 @@ func (r *Relay) handleDevice(c net.Conn) {
 	cs := tc.ConnectionState()
 	switch {
 	case cs.NegotiatedProtocol == "http/1.1" || cs.NegotiatedProtocol == "":
-		serveRelayPage(tc)
+		r.serveRelayPage(tc)
 		return
 	case cs.NegotiatedProtocol != mux.ALPN || len(cs.PeerCertificates) == 0:
 		return
@@ -254,24 +282,29 @@ const relayPage = `<!doctype html>
     </div>
   </main>
 </div>
-<footer><div class="wrap">An open protocol for reaching your own devices · <a href="https://homereach.dev">homereach.dev</a></div></footer>
+<footer><div class="wrap">An open protocol for reaching your own devices · <a href="https://homereach.dev">homereach.dev</a>{{abuse}}</div></footer>
 </body>
 </html>
 `
 
 // serveRelayPage answers one browser request on connect.D with a static explanation. It never touches pairing state.
-func serveRelayPage(c net.Conn) {
+func (r *Relay) serveRelayPage(c net.Conn) {
 	req, err := http.ReadRequest(bufio.NewReader(c))
 	if err != nil {
 		return
 	}
-	body := relayPage
+	page := strings.Replace(relayPage, "{{abuse}}", "", 1)
+	if r.Abuse != "" {
+		a := html.EscapeString(r.Abuse)
+		page = strings.Replace(relayPage, "{{abuse}}", ` · Report abuse: <a href="mailto:`+a+`">`+a+`</a>`, 1)
+	}
+	body := page
 	if req.Method == http.MethodHead {
 		body = ""
 	}
 	fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"+
 		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\nReferrer-Policy: no-referrer\r\n"+
-		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", len(relayPage), body)
+		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", len(page), body)
 }
 
 // pairOrKnown reports whether device id may connect, pairing it with token if it is new.

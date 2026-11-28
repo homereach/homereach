@@ -237,3 +237,43 @@ func TestFileStoreRejectsBadIDs(t *testing.T) {
 		t.Fatalf("Known(%q) = %v, %v", good, ok, err)
 	}
 }
+
+// Unpairing a device ends its live session with GOAWAY unauthorized, so it stops reconnecting.
+func TestUnpairDisconnects(t *testing.T) {
+	cert, leaf := selfSigned(t, "connect.test.local")
+	store := NewFileStore(t.TempDir())
+	r := New("test.local", store, cert)
+	r.recheck = 20 * time.Millisecond
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go r.Serve(ln)
+
+	tok, _ := store.NewToken()
+	ident, identLeaf := selfSigned(t, "")
+	local := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 4096, Pair: tok}
+	c, peer, err := dialDevice(ln.Addr().String(), pool(leaf), ident, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mux.NewSession(c, local, peer, true, nil)
+	defer s.Close()
+
+	if err := store.RemoveDevice(DeviceID(identLeaf)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("session still up after unpairing")
+	}
+	var ga mux.GoAwayError
+	if !errors.As(s.Err(), &ga) || ga.Code != mux.GoUnauthorized {
+		t.Fatalf("session ended with %v, want GOAWAY unauthorized", s.Err())
+	}
+	if store.RemoveDevice(DeviceID(identLeaf)) == nil {
+		t.Fatal("removing an unpaired device succeeded")
+	}
+}

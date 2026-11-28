@@ -47,7 +47,7 @@ Keys MUST be generated from a cryptographically secure RNG with real entropy. On
 3. The device connects (§5) and sends `pair: <token>` in its HELLO. The relay binds the identity SPKI hash to the token's owner and consumes the token.
 4. Later connections omit `pair`; the relay recognises the SPKI hash.
 
-Unpairing: the owner deletes the device on the relay. Its next connection gets `GOAWAY unauthorized`.
+Unpairing: the owner deletes the device on the relay. A live session SHOULD end within a minute with `GOAWAY unauthorized`, and so does any later connection; the device then stops reconnecting until it is paired again.
 
 ## 5. Device ↔ relay session
 
