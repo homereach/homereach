@@ -69,6 +69,9 @@ func Run(ctx context.Context, cfg Config) error {
 	if !cfg.NoAuth {
 		handler = basicAuth(user, pass, handler)
 	}
+	// Until D is on the PSL every device is the same site to browsers, so neither SameSite cookies nor
+	// cached basic auth stop a page on another device from posting here (SPEC §8).
+	handler = http.NewCrossOriginProtection().Handler(handler)
 
 	backoff := time.Second
 	for {

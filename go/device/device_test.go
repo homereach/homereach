@@ -128,6 +128,21 @@ func TestDeviceThroughRelay(t *testing.T) {
 		if resp.Header.Get("Got-Auth") != "" {
 			t.Fatal("credentials leaked to target")
 		}
+
+		// A page on another device posting here, with cached credentials: refused (SPEC §8).
+		for _, h := range [][2]string{{"Sec-Fetch-Site", "same-site"}, {"Origin", "https://other.test.local"}} {
+			req, _ = http.NewRequest("POST", "https://"+host+"/", strings.NewReader("ping"))
+			req.SetBasicAuth("me", "secret")
+			req.Header.Set(h[0], h[1])
+			resp, err = client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("cross-origin POST with %s: %s: status %d, want 403", h[0], h[1], resp.StatusCode)
+			}
+		}
 	}
 
 	host, stop := run(cfg)
