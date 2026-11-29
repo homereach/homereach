@@ -51,7 +51,7 @@ const (
 
 var (
 	errProtocol = errors.New("protocol error")
-	errReset    = errors.New("stream reset")
+	ErrReset    = errors.New("stream reset") // the peer aborted the stream (RST)
 	errClosed   = errors.New("closed")
 	errTooMany  = errors.New("too many streams")
 
@@ -337,13 +337,19 @@ func (s *Session) onOpen(id uint32, meta []byte) error {
 }
 
 // Open starts a stream toward the device (relay side).
-func (s *Session) Open(meta []byte) (*Stream, error) {
+func (s *Session) Open(meta []byte) (*Stream, error) { return s.open(meta, true) }
+
+// OpenBeyondLimit opens a stream even past the device's max_streams, which the device must answer with
+// RST (SPEC §5.3). For conformance testing only; a relay never does this.
+func (s *Session) OpenBeyondLimit(meta []byte) (*Stream, error) { return s.open(meta, false) }
+
+func (s *Session) open(meta []byte, limit bool) (*Stream, error) {
 	s.mu.Lock()
 	if s.streams == nil {
 		s.mu.Unlock()
 		return nil, errClosed
 	}
-	if len(s.streams) >= int(s.peer.MaxStreams) {
+	if limit && len(s.streams) >= int(s.peer.MaxStreams) {
 		s.mu.Unlock()
 		return nil, errTooMany
 	}
@@ -467,7 +473,7 @@ func (st *Stream) Read(b []byte) (int, error) {
 		reset := st.reset
 		st.mu.Unlock()
 		if reset {
-			return 0, errReset
+			return 0, ErrReset
 		}
 		return 0, io.EOF
 	}

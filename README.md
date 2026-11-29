@@ -22,6 +22,7 @@ the device). Not done yet: the ESP32 library.
 | `go/mux` | Session and stream multiplexing shared by relay and device |
 | `go/relay`, `go/cmd/homereach-relay` | The relay |
 | `go/device`, `go/cmd/homereach` | Device side for desktops and hubs: exposes a local HTTP server |
+| `go/conform`, `go/cmd/homereach-conform` | [Conformance suite](docs/conformance.md) for device implementations |
 | [`deploy/`](deploy/README.md) | systemd unit and deploy script for a relay on a VM |
 
 ## Run your own relay
