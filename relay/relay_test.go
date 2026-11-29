@@ -265,8 +265,8 @@ func (brokenStore) Known(context.Context, string) (bool, error) { return false, 
 func (brokenStore) ConsumeToken(context.Context, string) (bool, error) {
 	return false, errors.New("db down")
 }
-func (brokenStore) AddDevice(context.Context, string) error    { return errors.New("db down") }
-func (brokenStore) RemoveDevice(context.Context, string) error { return errors.New("db down") }
+func (brokenStore) AddDevice(context.Context, string) error        { return errors.New("db down") }
+func (brokenStore) RemoveDevice(context.Context, string) error     { return errors.New("db down") }
 func (brokenStore) SaveCert(context.Context, string, []byte) error { return errors.New("db down") }
 func (brokenStore) UnpairedCerts(context.Context) (map[string][]byte, error) {
 	return nil, errors.New("db down")

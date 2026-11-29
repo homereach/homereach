@@ -52,8 +52,10 @@ func TestCheckCSR(t *testing.T) {
 func TestChallengeRouting(t *testing.T) {
 	const dev = "aaaaaaaaaaaaaaaaaaaaaaaaaa.test.local"
 	r := New("test.local", NewFileStore(t.TempDir()), tls.Certificate{})
+	ca := NewACMEIssuer(nil)
+	r.IssueDeviceCerts(ca)
 	pending, leaf := selfSigned(t, dev)
-	r.setChallenge(dev, &pending)
+	ca.setChallenge(dev, &pending)
 	dial := func(name string) (*x509.Certificate, error) {
 		client, server := pipeConns(t)
 		go r.handle(server)
@@ -71,7 +73,7 @@ func TestChallengeRouting(t *testing.T) {
 	if _, err := dial("bbbbbbbbbbbbbbbbbbbbbbbbbb.test.local"); err == nil {
 		t.Fatal("acme-tls/1 handshake for a name with no pending order succeeded")
 	}
-	r.setChallenge(dev, nil)
+	ca.setChallenge(dev, nil)
 	if _, err := dial(dev); err == nil {
 		t.Fatal("challenge still served after the order finished")
 	}

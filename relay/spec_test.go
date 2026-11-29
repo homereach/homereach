@@ -132,7 +132,7 @@ func TestCtrl(t *testing.T) {
 	s.Close()
 
 	r, store, addr, roots := startRelay(t, func(r *Relay) {
-		r.IssueDeviceCerts(&acme.Client{Key: serve, DirectoryURL: "http://127.0.0.1:1/directory"}) // nothing listens there
+		r.IssueDeviceCerts(NewACMEIssuer(&acme.Client{Key: serve, DirectoryURL: "http://127.0.0.1:1/directory"})) // nothing listens there
 	})
 	s = pairedSession(t, addr, roots, store, ident, ctrl)
 	ask(map[string]any{"op": "cert", "id": 3.0, "csr": "!!"}, "bad_csr")

@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -68,7 +69,7 @@ func TestRevokeOnUnpair(t *testing.T) {
 	store := NewFileStore(t.TempDir())
 	ca, client := newFakeCA(t)
 	r := New("test.local", store, tls.Certificate{})
-	r.IssueDeviceCerts(client)
+	r.IssueDeviceCerts(NewACMEIssuer(client))
 
 	gone, kept := "aaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbb"
 	_, goneCert := selfSigned(t, gone+".test.local")
@@ -84,13 +85,13 @@ func TestRevokeOnUnpair(t *testing.T) {
 	}
 
 	// The CA is unreachable at first: the cert stays queued for the next pass.
-	r.ca = &acme.Client{Key: client.Key, KID: client.KID, DirectoryURL: "http://127.0.0.1:1/dir"}
+	r.ca = NewACMEIssuer(&acme.Client{Key: client.Key, KID: client.KID, DirectoryURL: "http://127.0.0.1:1/dir"})
 	r.revokeUnpaired()
 	if left, _ := store.UnpairedCerts(ctx); len(left) != 1 {
 		t.Fatalf("pending after a failed revocation: %d certs, want 1", len(left))
 	}
 
-	r.ca = client
+	r.ca = NewACMEIssuer(client)
 	r.revokeUnpaired()
 	if reason, ok := ca.reason(goneCert.Raw); !ok || reason != int(acme.CRLReasonCessationOfOperation) {
 		t.Fatalf("unpaired device's cert: revoked %v, reason %d", ok, reason)
@@ -100,5 +101,30 @@ func TestRevokeOnUnpair(t *testing.T) {
 	}
 	if left, _ := store.UnpairedCerts(ctx); len(left) != 0 {
 		t.Fatalf("%d certs still pending after revocation", len(left))
+	}
+}
+
+type refusingIssuer struct{ calls int }
+
+func (*refusingIssuer) Issue(context.Context, string, []byte) ([][]byte, error) { return nil, nil }
+func (i *refusingIssuer) Revoke(context.Context, []byte) error {
+	i.calls++
+	return fmt.Errorf("%w: unauthorized", ErrRefused)
+}
+
+// Any Issuer works; a refusal is final, so the cert is not retried on every pass.
+func TestRevokeRefusedIsFinal(t *testing.T) {
+	ctx := context.Background()
+	store := NewFileStore(t.TempDir())
+	r := New("test.local", store, tls.Certificate{})
+	ca := &refusingIssuer{}
+	r.IssueDeviceCerts(ca)
+	id := "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	_, cert := selfSigned(t, id+".test.local")
+	store.SaveCert(ctx, id, cert.Raw) // never paired, so already "unpaired"
+	r.revokeUnpaired()
+	r.revokeUnpaired()
+	if left, _ := store.UnpairedCerts(ctx); len(left) != 0 || ca.calls != 1 {
+		t.Fatalf("after refusal: %d pending, %d calls; want 0, 1", len(left), ca.calls)
 	}
 }

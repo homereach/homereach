@@ -44,7 +44,7 @@ type Relay struct {
 	webCfg  *tls.Config // browsers that open a pairing link
 	acmeCfg *tls.Config // the CA validating connect.D, set by UseACME
 
-	ca      *acme.Client      // set by IssueDeviceCerts
+	ca      Issuer            // set by IssueDeviceCerts
 	acmeMgr *autocert.Manager // set by UseLetsEncrypt
 
 	recheck   time.Duration // how often live sessions are checked against the store (unpairing)
@@ -66,26 +66,24 @@ type Relay struct {
 	// Abuse is the operator's abuse contact email shown on the connect.D page; set before Serve.
 	Abuse string
 
-	mu         sync.Mutex
-	sessions   map[string]*mux.Session
-	usage      map[string]*usage
-	slots      map[string]*slots           // per device, sized by its HELLO max_streams
-	challenges map[string]*tls.Certificate // TLS-ALPN-01 certs for <id>.D while an order is pending
-	issuing    map[string]bool             // device IDs with an order in flight
-	issued     map[string]time.Time        // last successful issuance per device
+	mu       sync.Mutex
+	sessions map[string]*mux.Session
+	usage    map[string]*usage
+	slots    map[string]*slots    // per device, sized by its HELLO max_streams
+	issuing  map[string]bool      // device IDs with an order in flight
+	issued   map[string]time.Time // last successful issuance per device
 }
 
 // New makes a relay for domain that keeps devices and tokens in store; cert serves connect.<domain>.
 func New(domain string, store Store, cert tls.Certificate) *Relay {
 	r := &Relay{
-		domain:     strings.ToLower(domain),
-		store:      store,
-		sessions:   map[string]*mux.Session{},
-		usage:      map[string]*usage{},
-		slots:      map[string]*slots{},
-		challenges: map[string]*tls.Certificate{},
-		issuing:    map[string]bool{},
-		issued:     map[string]time.Time{},
+		domain:   strings.ToLower(domain),
+		store:    store,
+		sessions: map[string]*mux.Session{},
+		usage:    map[string]*usage{},
+		slots:    map[string]*slots{},
+		issuing:  map[string]bool{},
+		issued:   map[string]time.Time{},
 		tlsCfg: &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			ClientAuth:   tls.RequireAnyClientCert, // identity = SPKI hash, no CA (SPEC §3)

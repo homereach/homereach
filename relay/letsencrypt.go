@@ -45,9 +45,9 @@ func (r *Relay) prewarmCert() {
 	}
 }
 
-// LetsEncryptAccount returns a Let's Encrypt client for device certificates (IssueDeviceCerts), with its
+// LetsEncryptAccount returns a Let's Encrypt issuer for device certificates (IssueDeviceCerts), with its
 // own account key kept in path. Registration runs in the background so a CA outage never stops the relay.
-func LetsEncryptAccount(path, email string) (*acme.Client, error) {
+func LetsEncryptAccount(path, email string) (*ACMEIssuer, error) {
 	var key *ecdsa.PrivateKey
 	if b, err := os.ReadFile(path); err == nil {
 		blk, _ := pem.Decode(b)
@@ -86,5 +86,5 @@ func LetsEncryptAccount(path, email string) (*acme.Client, error) {
 			time.Sleep(wait)
 		}
 	}()
-	return c, nil
+	return NewACMEIssuer(c), nil
 }
