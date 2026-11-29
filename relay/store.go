@@ -24,8 +24,16 @@ type Store interface {
 	ConsumeToken(ctx context.Context, token string) (bool, error)
 	// AddDevice records a newly paired device.
 	AddDevice(ctx context.Context, deviceID string) error
-	// RemoveDevice unpairs a device; an error if it was not paired.
+	// RemoveDevice unpairs a device; an error if it was not paired. It keeps the device's certificate.
 	RemoveDevice(ctx context.Context, deviceID string) error
+
+	// SaveCert records the leaf (DER) of the certificate last issued to a device, replacing any earlier one,
+	// so the relay can revoke it once the device is unpaired (SPEC §4).
+	SaveCert(ctx context.Context, deviceID string, der []byte) error
+	// UnpairedCerts returns the saved certificates of devices that are no longer paired, by device ID.
+	UnpairedCerts(ctx context.Context) (map[string][]byte, error)
+	// DropCert forgets a device's saved certificate once it has been revoked or no longer needs to be.
+	DropCert(ctx context.Context, deviceID string) error
 }
 
 const tokenTTL = 15 * time.Minute
@@ -33,7 +41,7 @@ const tokenTTL = 15 * time.Minute
 var tokenRe = regexp.MustCompile(`^[a-z2-7]{26}$`)
 
 // FileStore is plain files so the `pair` CLI and the server can share it without locking:
-// <dir>/tokens/<token> (mtime = issue time) and <dir>/devices/<id>.
+// <dir>/tokens/<token> (mtime = issue time), <dir>/devices/<id> and <dir>/certs/<id> (leaf DER).
 type FileStore struct{ Dir string }
 
 func NewFileStore(dir string) *FileStore { return &FileStore{Dir: dir} }
@@ -105,4 +113,63 @@ func (s *FileStore) AddDevice(_ context.Context, id string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, id), nil, 0o600)
+}
+
+func (s *FileStore) SaveCert(_ context.Context, id string, der []byte) error {
+	if !idRe.MatchString(id) {
+		return fmt.Errorf("invalid device id %q", id)
+	}
+	dir := filepath.Join(s.Dir, "certs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "."+id) // rename, so a crash never leaves half a certificate
+	if err := os.WriteFile(tmp, der, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, id))
+}
+
+func (s *FileStore) UnpairedCerts(ctx context.Context) (map[string][]byte, error) {
+	dir := filepath.Join(s.Dir, "certs")
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	for _, e := range ents {
+		id := e.Name()
+		if !idRe.MatchString(id) {
+			continue
+		}
+		if known, err := s.Known(ctx, id); err != nil || known {
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		der, err := os.ReadFile(filepath.Join(dir, id))
+		if errors.Is(err, fs.ErrNotExist) { // dropped meanwhile
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[id] = der
+	}
+	return out, nil
+}
+
+func (s *FileStore) DropCert(_ context.Context, id string) error {
+	if !idRe.MatchString(id) {
+		return fmt.Errorf("invalid device id %q", id)
+	}
+	err := os.Remove(filepath.Join(s.Dir, "certs", id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }

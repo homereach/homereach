@@ -3,7 +3,7 @@
 //	homereach-relay -domain example.com -email you@example.com              # serve :443, Let's Encrypt cert for connect.example.com
 //	homereach-relay -domain example.com -cert connect.pem -key connect.key   # serve :443 with your own cert
 //	homereach-relay pair -domain example.com                                 # print a pairing URL
-//	homereach-relay unpair <device-id>                                       # remove a device, disconnect it
+//	homereach-relay unpair <device-id>                                       # remove a device, disconnect it, revoke its certificate
 package main
 
 import (
@@ -32,7 +32,7 @@ func main() {
 		if err := relay.NewFileStore(*data).RemoveDevice(context.Background(), id); err != nil {
 			log.Fatal(err)
 		}
-		fmt.Printf("unpaired %s; a running relay disconnects it within a minute\n", id)
+		fmt.Printf("unpaired %s; a running relay disconnects it and revokes its certificate within a minute\n", id)
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "pair" {

@@ -167,9 +167,11 @@ func (r *Relay) usageLoop() {
 	}
 }
 
-// revokeLoop ends live sessions of devices that were unpaired (removed from the store) since they connected.
+// revokeLoop ends live sessions of devices that were unpaired (removed from the store) since they connected,
+// and revokes their certificates.
 func (r *Relay) revokeLoop() {
 	for range time.Tick(r.recheck) {
+		r.revokeUnpaired()
 		r.mu.Lock()
 		live := maps.Clone(r.sessions)
 		r.mu.Unlock()

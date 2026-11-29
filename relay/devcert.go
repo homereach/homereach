@@ -8,7 +8,9 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"log"
 	"net"
 	"strings"
 	"time"
@@ -66,6 +68,10 @@ func (r *Relay) deviceCert(id, csrB64 string) (string, error) {
 	chain, err := r.order(ctx, name, der)
 	if err != nil {
 		return "", &certError{"ca_error", err.Error()}
+	}
+	// Kept for revocation on unpair (SPEC §4). Issued either way: a store error must not cost the device its cert.
+	if err := r.store.SaveCert(ctx, id, chain[0]); err != nil {
+		log.Printf("device %s: saving cert for revocation: %v", id, err)
 	}
 	var out strings.Builder
 	for _, c := range chain {
@@ -157,4 +163,38 @@ func (r *Relay) serveChallenge(name string, c net.Conn) {
 		return
 	}
 	tls.Server(c, &tls.Config{Certificates: []tls.Certificate{*cert}, NextProtos: []string{acme.ALPNProto}}).Handshake()
+}
+
+// revokeUnpaired revokes, through the account that ordered them, the certificates of devices that were
+// unpaired (SPEC §4), however that happened: Unpair, the CLI or a direct store change. Best effort: a CA
+// that cannot be reached is retried on the next pass; a definite answer from the CA, or an expired cert, ends it.
+func (r *Relay) revokeUnpaired() {
+	if r.ca == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	certs, err := r.store.UnpairedCerts(ctx)
+	if err != nil {
+		log.Printf("revocation: store: %v", err)
+		return
+	}
+	for id, der := range certs {
+		c, perr := x509.ParseCertificate(der)
+		var acmeErr *acme.Error
+		switch err := r.ca.RevokeCert(ctx, nil, der, acme.CRLReasonCessationOfOperation); {
+		case err == nil:
+			log.Printf("device %s: certificate revoked after unpairing", id)
+		case perr == nil && time.Now().After(c.NotAfter):
+			log.Printf("device %s: certificate expired, nothing to revoke", id)
+		case errors.As(err, &acmeErr):
+			log.Printf("device %s: CA refused revocation: %v", id, err)
+		default:
+			log.Printf("device %s: revocation failed, retrying: %v", id, err)
+			continue
+		}
+		if err := r.store.DropCert(ctx, id); err != nil {
+			log.Printf("device %s: revocation: store: %v", id, err)
+		}
+	}
 }

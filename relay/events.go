@@ -34,7 +34,8 @@ type StreamStats struct {
 }
 
 // Unpair removes a device from the store and ends its live session now, with GOAWAY unauthorized,
-// so it stops reconnecting. Removals made directly in the store are picked up within a minute.
+// so it stops reconnecting. Its certificate is revoked within a minute, as are those of devices removed
+// directly in the store, whose sessions also end within a minute.
 func (r *Relay) Unpair(ctx context.Context, id string) error {
 	if err := r.store.RemoveDevice(ctx, id); err != nil {
 		return err
