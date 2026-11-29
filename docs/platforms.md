@@ -2,10 +2,17 @@
 
 Where the device side of Homereach runs, in priority order. Ranked by reach for the effort.
 
-## Architecture: one C core, thin adapters
+## Architecture: one contract, several libraries
 
-The protocol logic (multiplexing, HELLO, pairing, the CTRL certificate request) lives in a portable C core
-that does no I/O itself. Each platform supplies a small adapter:
+The contract is [SPEC.md](../SPEC.md) plus the [conformance suite](conformance.md), not shared code. The
+protocol core (multiplexing, HELLO, pairing, the CTRL certificate request) is small, about 20 KB, so
+it is implemented natively where integrators live, and each implementation must pass the suite:
+
+- **Go** (`device`): desktops, hubs and the reference behaviour.
+- **Rust** (`homereach/homereach-embedded`, started first): `no_std` with Embassy on ESP32, mbedtls-rs,
+  validated against the live relay and the suite. Also `std` for Linux products.
+- **C** (later): for the C/C++ platforms below, built on each platform's own mbedTLS rather than a second
+  copy (about 300 KB of flash). It does no I/O itself, and each platform supplies a small adapter:
 
 | Adapter piece | Example on ESP-IDF |
 |---|---|
@@ -15,19 +22,21 @@ that does no I/O itself. Each platform supplies a small adapter:
 | RNG with real entropy | hardware RNG with Wi-Fi up or `bootloader_random_enable()` (SPEC §3) |
 | Timers | esp_timer / FreeRTOS |
 
-After ESP32, each new platform is an adapter of a few hundred lines instead of a port.
-The Go implementation (`device`) stays the reference, and the live relay is the conformance target.
+After ESP32, each new C platform is an adapter of a few hundred lines instead of a port.
+
+What one implementation learns goes into the spec or a conformance case, not only into its own code: the
+three bugs found in the Rust spike are now suite cases every library must pass.
 
 ## Priorities
 
 | # | Platform | Why | Effort |
 |---|---|---|---|
-| 1 | **ESP32 family (ESP-IDF)** + an **Arduino-ESP32 wrapper** | Largest maker and hobbyist base. S3 with PSRAM for richer UIs; C3/C6 as cheap RISC-V parts (C6: Wi-Fi 6, Thread). The Arduino wrapper reaches the hobbyist long tail almost for free. | Large: builds the C core |
+| 1 | **ESP32 family (ESP-IDF)** + an **Arduino-ESP32 wrapper** | Largest maker and hobbyist base. S3 with PSRAM for richer UIs; C3/C6 as cheap RISC-V parts (C6: Wi-Fi 6, Thread). The Arduino wrapper reaches the hobbyist long tail almost for free. | Large: builds the C library |
 | 1b | **ESPHome external component** (wraps the ESP-IDF library) | How the Home Assistant crowd builds ESP32 devices. Gives remote access to the device's own `web_server` UI with no Home Assistant and no port forwarding. ESP32 only (ESP8266 lacks the RAM for a TLS server per stream); ESPHome configs often run BLE and displays too, so expect `max_streams` 1–2 on plain ESP32, more on S3 with PSRAM. Does not carry ESPHome's native API (port 6053); Home Assistant users reach that through the add-on (2). Ship as an external component first; upstreaming into ESPHome core comes later, once there's usage, arguing open protocol and self-hostable relay. | Small: YAML schema + thin C++ wrapper |
 | 2 | **Linux devices** via the Go `homereach` binary | Raspberry Pi, NAS, OpenWrt routers, industrial gateways. Work is cross-compiling (arm, arm64, mips) and packaging: Docker image, `.deb`, OpenWrt package, and a **Home Assistant add-on**, which goes straight at Nabu Casa's remote-access offer. | Small: the code exists |
 | 3 | **Raspberry Pi Pico W / Pico 2 W** (pico-sdk) | Big hobbyist presence; lwIP and mbedTLS ship with the SDK; Pico 2 W's 520 KB RAM is comfortable. | Adapter on the C core |
 | 4 | **Zephyr RTOS** | One adapter covers Nordic (nRF7002 Wi-Fi), NXP, ST and more. Where professional makers building commercial products are: the paying segment. | Adapter on the C core |
-| 5 | **Rust crate** | `std` for Linux products embedding it in their own software; `esp-idf-svc` or Embassy for ESP32. Shares protocol test vectors with Go. | Medium |
+| 5 | **Rust crate** | Already started (see above): Embassy on ESP32 now; `std` for Linux products embedding it in their own software. | Medium: finish §8, publish |
 
 Plan for 1 (then 1b) and 2 in parallel: the ESP32 library is the product; Linux packaging is cheap and puts
 Homereach in front of the right audience (Home Assistant) while the ESP32 library matures.
