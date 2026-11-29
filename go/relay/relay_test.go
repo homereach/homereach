@@ -351,3 +351,35 @@ func TestUnpairDisconnects(t *testing.T) {
 		t.Fatal("removing an unpaired device succeeded")
 	}
 }
+
+// Hostnames that are neither connect.D nor a device reach HandleOther with the ClientHello replayed,
+// so it can terminate TLS itself.
+func TestHandleOther(t *testing.T) {
+	cert, _ := selfSigned(t, "connect.test.local")
+	r := New("test.local", NewFileStore(t.TempDir()), cert)
+	other, otherLeaf := selfSigned(t, "app.example.dev")
+	got := make(chan string, 1)
+	r.HandleOther = func(sni string, c net.Conn) {
+		got <- sni
+		tc := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{other}})
+		tc.Handshake()
+		tc.Write([]byte("hi"))
+		tc.Close()
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go r.Serve(ln)
+
+	c, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{ServerName: "app.example.dev", RootCAs: pool(otherLeaf)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	b, _ := io.ReadAll(c)
+	if string(b) != "hi" || <-got != "app.example.dev" {
+		t.Fatalf("got %q", b)
+	}
+}

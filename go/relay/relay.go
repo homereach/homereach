@@ -55,6 +55,11 @@ type Relay struct {
 	ipBrowser *gauge
 	startOnce sync.Once
 
+	// HandleOther, if set, receives connections for hostnames that are neither connect.D nor a device,
+	// e.g. a dashboard served on the same :443. c replays the ClientHello and still has the relay's
+	// 10 s handshake deadline; the handler owns c. Unset, such connections are closed. Set before Serve.
+	HandleOther func(sni string, c net.Conn)
+
 	// Events, if set, receives online/offline, stream and certificate events. Set before Serve.
 	Events Events
 
@@ -204,6 +209,10 @@ func (r *Relay) handle(c net.Conn) {
 		}
 		c.SetDeadline(time.Time{})
 		r.handleBrowser(id, pc)
+		return
+	}
+	if r.HandleOther != nil {
+		r.HandleOther(sni, pc)
 		return
 	}
 	c.Close()
