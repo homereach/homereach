@@ -45,12 +45,19 @@ homereach-relay pair -domain D -data /var/lib/homereach
 ```sh
 go build ./cmd/homereach
 
-HOMEREACH_AUTH=me:secret homereach -target localhost:8080 -pair https://connect.D/pair/<token>
-# online: https://<device-id>.D
+homereach 8080 -pair https://connect.D/pair/<token>
+# user: me
+# password: <generated>   (generated; `homereach password` shows it again)
+# online: https://<device-id>.D → localhost:8080
 ```
 
-The pairing link is needed on the first run only; identity and relay are kept in the state directory.
-Basic auth is required unless you pass `-no-auth`.
+The pairing link is needed on the first run only; identity, relay and password are kept in the state
+directory, so later runs are just `homereach 8080`. A bare port means `localhost:<port>`; `host:port`
+works too. Basic auth is always on: a password is generated per tunnel unless you pass
+`-auth user:pass` (or `HOMEREACH_AUTH`) or explicitly `-no-auth`.
+
+Several tunnels on one machine: `homereach 3000 -name blog` (with its own `-pair` link on first run)
+gets its own identity, URL and password; `homereach password -name blog` shows it.
 
 ## Develop
 
