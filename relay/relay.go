@@ -272,6 +272,9 @@ func (r *Relay) handleDevice(c net.Conn) {
 	id := DeviceID(cs.PeerCertificates[0])
 	h, err := mux.ReadHello(tc)
 	if err != nil {
+		if errors.Is(err, mux.ErrProtocol) { // e.g. max_frame below 8192 (SPEC §5.2): tell the device why
+			mux.WriteGoAway(tc, mux.GoProtocol)
+		}
 		return
 	}
 	// Only passthrough is implemented; "relay" TLS mode is refused (SPEC §7).

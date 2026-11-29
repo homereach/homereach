@@ -50,7 +50,7 @@ const (
 )
 
 var (
-	errProtocol = errors.New("protocol error")
+	ErrProtocol = errors.New("protocol error")
 	ErrReset    = errors.New("stream reset") // the peer aborted the stream (RST)
 	errClosed   = errors.New("closed")
 	errTooMany  = errors.New("too many streams")
@@ -97,7 +97,7 @@ func readHeader(r io.Reader) (header, error) {
 		return header{}, err
 	}
 	if b[0] != frameVer {
-		return header{}, errProtocol
+		return header{}, ErrProtocol
 	}
 	return header{b[1], binary.BigEndian.Uint16(b[2:]), binary.BigEndian.Uint32(b[4:]), binary.BigEndian.Uint32(b[8:])}, nil
 }
@@ -122,14 +122,14 @@ func ReadHello(r io.Reader) (Hello, error) {
 		return h, GoAwayError{hd.length}
 	}
 	if hd.typ != tHello || hd.stream != 0 || hd.length > maxCtlPayload {
-		return h, errProtocol
+		return h, ErrProtocol
 	}
 	p := make([]byte, hd.length)
 	if _, err := io.ReadFull(r, p); err != nil {
 		return h, err
 	}
 	if err := json.Unmarshal(p, &h); err != nil || h.Window == 0 || h.MaxStreams == 0 || h.MaxFrame < MinFrame {
-		return h, errProtocol
+		return h, ErrProtocol
 	}
 	return h, nil
 }
@@ -242,7 +242,7 @@ func (s *Session) pingLoop() {
 
 func (s *Session) readLoop() {
 	err := s.readFrames()
-	if errors.Is(err, errProtocol) {
+	if errors.Is(err, ErrProtocol) {
 		s.write(tGoAway, 0, 0, GoProtocol, nil)
 	}
 	s.close(err)
@@ -260,7 +260,7 @@ func (s *Session) readFrames() error {
 			limit := s.local.MaxFrame // DATA, OPEN and CTRL alike, so the peer can size its TLS input buffer
 
 			if h.length > limit {
-				return errProtocol
+				return ErrProtocol
 			}
 			p = make([]byte, h.length)
 			if _, err := io.ReadFull(s.conn, p); err != nil {
@@ -295,7 +295,7 @@ func (s *Session) readFrames() error {
 				go s.onCtrl(s, p)
 			}
 		default:
-			return errProtocol
+			return ErrProtocol
 		}
 	}
 }
@@ -316,7 +316,7 @@ func (s *Session) remove(id uint32) {
 
 func (s *Session) onOpen(id uint32, meta []byte) error {
 	if s.accept == nil || id == 0 {
-		return errProtocol
+		return ErrProtocol
 	}
 	s.mu.Lock()
 	_, dup := s.streams[id]
@@ -427,7 +427,7 @@ func (st *Stream) recv(p []byte, flags uint16) error {
 	}
 	if uint32(len(p)) > st.recvAvail {
 		st.mu.Unlock()
-		return errProtocol
+		return ErrProtocol
 	}
 	st.recvAvail -= uint32(len(p))
 	st.buf = append(st.buf, p...)

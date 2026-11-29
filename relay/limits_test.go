@@ -121,7 +121,7 @@ func TestIPConnRate(t *testing.T) {
 // A device that accepts 2 streams still answers 6 simultaneous browser connections: the extra ones
 // queue at the relay instead of being refused.
 func TestBrowsersQueueForSmallDevice(t *testing.T) {
-	r, store, addr, roots := startRelay(t)
+	r, store, addr, roots := startRelay(t, nil)
 	tok, _ := store.NewToken()
 	ident, identLeaf := selfSigned(t, "")
 	id := DeviceID(identLeaf)

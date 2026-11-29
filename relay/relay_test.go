@@ -49,10 +49,14 @@ func pool(c *x509.Certificate) *x509.CertPool {
 	return p
 }
 
-func startRelay(t *testing.T) (*Relay, *FileStore, string, *x509.CertPool) {
+// startRelay serves a relay for test.local on a free port; setup, if set, runs before Serve.
+func startRelay(t *testing.T, setup func(*Relay)) (*Relay, *FileStore, string, *x509.CertPool) {
 	cert, leaf := selfSigned(t, "connect.test.local")
 	store := NewFileStore(t.TempDir())
 	r := New("test.local", store, cert)
+	if setup != nil {
+		setup(r)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +80,7 @@ func dialDevice(addr string, roots *x509.CertPool, ident tls.Certificate, h mux.
 
 // A paired device serves HTTPS through the relay; 1 MiB each way exercises the small device window.
 func TestEndToEnd(t *testing.T) {
-	r, store, addr, roots := startRelay(t)
+	r, store, addr, roots := startRelay(t, nil)
 	ident, identLeaf := selfSigned(t, "")
 	id := DeviceID(identLeaf)
 	tok, err := store.NewToken()
@@ -189,7 +193,7 @@ func (r *recordSizer) maxApp() int {
 
 // Unknown devices need a token, and a token works once.
 func TestPairingRules(t *testing.T) {
-	_, store, addr, roots := startRelay(t)
+	_, store, addr, roots := startRelay(t, nil)
 	h := mux.Hello{Window: 8192, MaxStreams: 4, MaxFrame: 8192}
 
 	a, _ := selfSigned(t, "")
@@ -220,7 +224,7 @@ func TestPairingRules(t *testing.T) {
 
 // A browser opening a pairing link gets an explanation page, not a TLS error, and the token survives.
 func TestBrowserOnConnect(t *testing.T) {
-	_, store, addr, roots := startRelay(t)
+	_, store, addr, roots := startRelay(t, nil)
 	tok, _ := store.NewToken()
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
