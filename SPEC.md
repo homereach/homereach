@@ -49,6 +49,8 @@ Keys MUST be generated from a cryptographically secure RNG with real entropy. On
 
 Unpairing: the owner deletes the device on the relay. A live session SHOULD end within a minute with `GOAWAY unauthorized`, and so does any later connection; the device then stops reconnecting until it is paired again.
 
+The relay SHOULD also revoke the device's public certificate (§6) through the ACME account that ordered it, with reason `cessationOfOperation`, best effort. Otherwise a sold or compromised device keeps a certificate for `<device-id>.D` until it expires, usable by anyone who can redirect browsers away from the relay. Relays therefore keep the last certificate issued to each device. Revocation reaches clients that check CRLs and Certificate Transparency monitors, not every browser.
+
 ## 5. Device ↔ relay session
 
 - TCP to `connect.D:443`, TLS 1.2+ (1.3 SHOULD), ALPN `homereach/1`, device presents its identity client cert.
@@ -138,7 +140,7 @@ CTRL payloads are JSON objects with `op` and an `id` chosen by the requester; re
 - The CSR MUST be for the serve key (ECDSA P-256) with exactly one SAN: `<device-id>.D`. The relay rejects anything else.
 - The relay obtains the cert from an ACME CA with the **TLS-ALPN-01** challenge, answered by the relay itself: it already reads the ClientHello of every connection to `<device-id>.D`, so a connection offering ALPN `acme-tls/1` while an order is pending gets the relay's challenge certificate (§7). No DNS API, no port 80, and the serve key never leaves the device. This may take a minute; the reply is asynchronous.
 - If the reply would exceed the device's `max_frame`, the relay sends `ca_error` instead.
-- Error codes: `bad_csr`, `busy` (an order for this device is in flight), `rate_limited` (relays SHOULD cap issuance per device, e.g. one per 24 h, so one device cannot burn the domain's CA quota), `ca_error`, `unsupported` (relay does not issue certs; the device keeps a self-signed one).
+- Error codes: `bad_csr`, `busy` (an order for this device is in flight), `rate_limited` (relays SHOULD cap issuance per device, e.g. one per 48 h: Let's Encrypt allows 5 certificates per exact set of names per 7 days, and a device's renewals are exactly that set), `ca_error`, `unsupported` (relay does not issue certs; the device keeps a self-signed one).
 - The device requests a cert after first HELLO if it has none, and renews when less than 1/3 of the lifetime remains.
 - Unknown `op` → `{"op":"error","code":"unknown_op"}`, never GOAWAY.
 

@@ -21,7 +21,7 @@ import (
 // the ClientHello of every connection to that name. The serve key never leaves the device.
 
 // shortcut: in memory, so a relay restart resets it; move to Store when it matters for quota.
-const reissueAfter = 24 * time.Hour // caps how much of the domain's CA quota one device can burn
+const reissueAfter = 48 * time.Hour // Let's Encrypt allows 5 certificates per exact name per 7 days (SPEC §6)
 
 type certError struct{ code, msg string }
 
