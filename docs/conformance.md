@@ -46,7 +46,7 @@ Cases run under three profiles. The device reconnects between them, after a `GOA
 |---|---|---|
 | `baseline` | window 256 KiB, max_frame 16 KiB | clean |
 | `tight` | window 2 KiB, max_frame 8 KiB (the minimum) | clean |
-| `rough` | window 256 KiB, max_frame 16 KiB | TLS records split across TCP segments at random; 8 KiB socket buffers and a relay that reads slowly, so the device's queues fill up |
+| `rough` | window 256 KiB, max_frame 16 KiB | TLS records split across TCP segments at random; 64 KiB socket buffers and a relay that reads slowly, so the device's queues fill up |
 
 | Case | Spec | Checks |
 |---|---|---|

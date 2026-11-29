@@ -200,9 +200,11 @@ func (r *Relay) handle(raw net.Conn) {
 	r.mu.Lock()
 	p := r.profile
 	r.mu.Unlock()
+	// Small, but not below one loopback segment (64 KiB on Linux): a smaller receive window makes Linux TCP
+	// wait on its 200 ms timers for every segment, which slows this link 20× and times out device handshakes.
 	if tc, ok := raw.(*net.TCPConn); ok && p.stall {
-		tc.SetReadBuffer(8 << 10)
-		tc.SetWriteBuffer(8 << 10)
+		tc.SetReadBuffer(64 << 10)
+		tc.SetWriteBuffer(64 << 10)
 	}
 	tc := tls.Server(&rough{Conn: raw, chunk: p.chunk, stall: p.stall}, r.tlsCfg)
 	tc.SetDeadline(time.Now().Add(15 * time.Second))
