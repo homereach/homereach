@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -368,7 +369,34 @@ type Stream struct {
 	buf                     []byte
 	recvAvail, sendCredit   uint32
 	finRecv, finSent, reset bool
+	rdl, wdl                deadline
 }
+
+// deadline wakes the stream's waiters when it passes, so Read and Write can return a timeout.
+type deadline struct {
+	t     time.Time
+	timer *time.Timer
+}
+
+func (d *deadline) set(st *Stream, t time.Time) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	d.t = t
+	if !t.IsZero() {
+		d.timer = time.AfterFunc(time.Until(t), func() {
+			st.mu.Lock()
+			st.cond.Broadcast()
+			st.mu.Unlock()
+		})
+	}
+	st.cond.Broadcast() // waiters re-check against the new deadline
+}
+
+func (d *deadline) passed() bool { return !d.t.IsZero() && !time.Now().Before(d.t) }
 
 func newStream(s *Session, id uint32, meta []byte) *Stream {
 	st := &Stream{s: s, id: id, recvAvail: s.local.Window, sendCredit: s.peer.Window, remote: "homereach"}
@@ -425,7 +453,14 @@ func (st *Stream) kill() {
 
 func (st *Stream) Read(b []byte) (int, error) {
 	st.mu.Lock()
-	for len(st.buf) == 0 && !st.finRecv && !st.reset {
+	for {
+		if st.rdl.passed() { // checked first, like net.Conn, even when data is buffered
+			st.mu.Unlock()
+			return 0, os.ErrDeadlineExceeded
+		}
+		if len(st.buf) > 0 || st.finRecv || st.reset {
+			break
+		}
 		st.cond.Wait()
 	}
 	if len(st.buf) == 0 {
@@ -451,7 +486,14 @@ func (st *Stream) Write(b []byte) (int, error) {
 	total := 0
 	for len(b) > 0 {
 		st.mu.Lock()
-		for st.sendCredit == 0 && !st.reset && !st.finSent {
+		for {
+			if st.wdl.passed() {
+				st.mu.Unlock()
+				return total, os.ErrDeadlineExceeded
+			}
+			if st.sendCredit > 0 || st.reset || st.finSent {
+				break
+			}
 			st.cond.Wait()
 		}
 		if st.reset || st.finSent {
@@ -519,7 +561,12 @@ func (a addr) String() string  { return string(a) }
 func (st *Stream) RemoteAddr() net.Addr { return addr(st.remote) }
 func (st *Stream) LocalAddr() net.Addr  { return addr("homereach") }
 
-// shortcut: deadlines are ignored; add them if device-side servers need timeouts.
-func (st *Stream) SetDeadline(time.Time) error      { return nil }
-func (st *Stream) SetReadDeadline(time.Time) error  { return nil }
-func (st *Stream) SetWriteDeadline(time.Time) error { return nil }
+// Deadlines work like net.Conn's: a passed deadline makes Read and Write return os.ErrDeadlineExceeded,
+// so device-side servers can time out idle and slow clients.
+func (st *Stream) SetDeadline(t time.Time) error {
+	st.rdl.set(st, t)
+	st.wdl.set(st, t)
+	return nil
+}
+func (st *Stream) SetReadDeadline(t time.Time) error  { st.rdl.set(st, t); return nil }
+func (st *Stream) SetWriteDeadline(t time.Time) error { st.wdl.set(st, t); return nil }

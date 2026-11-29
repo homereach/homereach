@@ -151,7 +151,8 @@ func connectOnce(ctx context.Context, cfg Config, host string, ident tls.Certifi
 	if cfg.OnOnline != nil {
 		cfg.OnOnline(peer.Hostname)
 	}
-	srv := &http.Server{Handler: handler}
+	// Close idle keep-alives quickly: each one holds a device stream slot (SPEC §8).
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second}
 	srv.Serve(tls.NewListener(s, &tls.Config{
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cur.Load(), nil },
 		NextProtos:     []string{"http/1.1"},
