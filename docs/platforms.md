@@ -47,3 +47,15 @@ Each browser stream is a full TLS server session on the device (SPEC §8): about
 plus about 27 KB for the relay session (an 8 KB input buffer, SPEC §5.1). A plain ESP32 fits 2–3 streams, with PSRAM 8–16. Devices declare
 `max_streams` from that budget; the relay queues the rest. These are estimates until the ESP32 library
 measures them.
+
+Also cap `max_streams` at what the HTTP server can serve at once (SPEC §8):
+
+| Server | Concurrency | `max_streams` | Keep-alive idle |
+|---|---|---|---|
+| Arduino `WebServer` | one client at a time | 1 | close after each response (or ~1 s) |
+| ESP-IDF `esp_http_server` | one task, several sockets, requests serialized | 2–3 (TLS budget) | ~5 s |
+| `ESPAsyncWebServer` | many connections | TLS budget | fine |
+
+The device library owns these timers (handshake ~10 s, keep-alive idle) with its own timers, so they work
+whatever the HTTP server supports. Single-slot devices should bundle pages into few requests: one gzipped
+HTML with inlined CSS/JS, or static assets from a CDN.
