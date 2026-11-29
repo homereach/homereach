@@ -9,7 +9,7 @@ against [SPEC.md](../SPEC.md). It has two modes:
 - **`tunnel`**: an end-to-end byte check through a real relay, for a device that is already online.
 
 ```sh
-cd go && go build ./cmd/homereach-conform
+go build ./cmd/homereach-conform
 ```
 
 ## Test routes

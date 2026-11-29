@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/homereach/homereach/go/relay"
+	"github.com/homereach/homereach/relay"
 )
 
 func pool(c tls.Certificate) *x509.CertPool {

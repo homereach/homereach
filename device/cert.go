@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/homereach/homereach/go/mux"
+	"github.com/homereach/homereach/mux"
 )
 
 type ctrlReply struct {

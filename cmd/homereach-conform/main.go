@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/homereach/homereach/go/conform"
+	"github.com/homereach/homereach/conform"
 )
 
 func main() {

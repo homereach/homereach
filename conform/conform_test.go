@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/homereach/homereach/go/device"
+	"github.com/homereach/homereach/device"
 )
 
 // TestGoDevice runs the whole suite against the Go device library: it checks the suite, and the device.

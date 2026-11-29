@@ -19,10 +19,10 @@ the device). Not done yet: the ESP32 library.
 | Path | What |
 |---|---|
 | [`SPEC.md`](SPEC.md) | Wire protocol v1 (draft): names, trust model, pairing, framing, relay behaviour |
-| `go/mux` | Session and stream multiplexing shared by relay and device |
-| `go/relay`, `go/cmd/homereach-relay` | The relay |
-| `go/device`, `go/cmd/homereach` | Device side for desktops and hubs: exposes a local HTTP server |
-| `go/conform`, `go/cmd/homereach-conform` | [Conformance suite](docs/conformance.md) for device implementations |
+| `mux` | Session and stream multiplexing shared by relay and device |
+| `relay`, `cmd/homereach-relay` | The relay |
+| `device`, `cmd/homereach` | Device side for desktops and hubs: exposes a local HTTP server |
+| `conform`, `cmd/homereach-conform` | [Conformance suite](docs/conformance.md) for device implementations |
 | [`deploy/`](deploy/README.md) | systemd unit and deploy script for a relay on a VM |
 
 ## Run your own relay
@@ -30,7 +30,7 @@ the device). Not done yet: the ESP32 library.
 You need a domain `D` with `connect.D` and `*.D` pointing at the server, and TCP 443 open.
 
 ```sh
-cd go && go build ./cmd/homereach-relay
+go build ./cmd/homereach-relay
 
 # Gets a Let's Encrypt certificate for connect.D by itself (TLS-ALPN-01, no port 80).
 # Or pass -cert/-key to use your own.
@@ -43,7 +43,7 @@ homereach-relay pair -domain D -data /var/lib/homereach
 ## Expose a local web server
 
 ```sh
-cd go && go build ./cmd/homereach
+go build ./cmd/homereach
 
 HOMEREACH_AUTH=me:secret homereach -target localhost:8080 -pair https://connect.D/pair/<token>
 # online: https://<device-id>.D
@@ -55,7 +55,7 @@ Basic auth is required unless you pass `-no-auth`.
 ## Develop
 
 ```sh
-cd go && go vet ./... && go test -race ./...
+go vet ./... && go test -race ./...
 ```
 
 ## License

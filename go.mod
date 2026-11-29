@@ -1,4 +1,4 @@
-module github.com/homereach/homereach/go
+module github.com/homereach/homereach
 
 go 1.27.2
 

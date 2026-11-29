@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/homereach/homereach/go/device"
+	"github.com/homereach/homereach/device"
 )
 
 func main() {

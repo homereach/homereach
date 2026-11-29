@@ -17,7 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/homereach/homereach/go/relay"
+	"github.com/homereach/homereach/relay"
 )
 
 func main() {

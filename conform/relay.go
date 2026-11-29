@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/homereach/homereach/go/mux"
-	"github.com/homereach/homereach/go/relay"
+	"github.com/homereach/homereach/mux"
+	"github.com/homereach/homereach/relay"
 )
 
 // Options configures the conformance relay.

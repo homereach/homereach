@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-(cd "$here/../go" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$out/homereach-relay" ./cmd/homereach-relay)
+(cd "$here/.." && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$out/homereach-relay" ./cmd/homereach-relay)
 scp "$out/homereach-relay" "$here/homereach-relay.service" "$host:/tmp/"
 ssh "$host" 'set -e
 install -m 755 /tmp/homereach-relay /usr/local/bin/homereach-relay

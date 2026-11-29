@@ -16,7 +16,7 @@ that does no I/O itself. Each platform supplies a small adapter:
 | Timers | esp_timer / FreeRTOS |
 
 After ESP32, each new platform is an adapter of a few hundred lines instead of a port.
-The Go implementation (`go/device`) stays the reference, and the live relay is the conformance target.
+The Go implementation (`device`) stays the reference, and the live relay is the conformance target.
 
 ## Priorities
 

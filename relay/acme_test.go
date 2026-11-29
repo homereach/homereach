@@ -13,7 +13,7 @@ import (
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/homereach/homereach/go/mux"
+	"github.com/homereach/homereach/mux"
 )
 
 // With UseACME, devices still get mTLS on connect.D (cert served from the autocert cache),

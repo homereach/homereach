@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/homereach/homereach/go/mux"
+	"github.com/homereach/homereach/mux"
 )
 
 // Events receives what happens on the relay: metadata only, never traffic. A hosted deployment

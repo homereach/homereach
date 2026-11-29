@@ -29,7 +29,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 	"golang.org/x/text/language"
 
-	"github.com/homereach/homereach/go/mux"
+	"github.com/homereach/homereach/mux"
 )
 
 var (

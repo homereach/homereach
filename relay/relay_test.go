@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/homereach/homereach/go/mux"
+	"github.com/homereach/homereach/mux"
 )
 
 func selfSigned(t *testing.T, dns string) (tls.Certificate, *x509.Certificate) {
