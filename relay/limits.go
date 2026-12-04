@@ -20,6 +20,9 @@ type Limits struct {
 	RateWindow     time.Duration //
 	Idle           time.Duration // a browser stream with no bytes either way for this long is closed
 	QueueWait      time.Duration // how long a browser waits for a free device stream before being closed
+	// DeviceBandwidth caps bytes per second per device in each direction, shared by all its browser
+	// connections, with a one-second burst. 0 is unlimited.
+	DeviceBandwidth int64
 }
 
 var DefaultLimits = Limits{
@@ -90,7 +93,43 @@ func ipOf(a net.Addr) string {
 }
 
 // usage is per-device traffic, logged hourly and when the device goes offline.
-type usage struct{ in, out, streams atomic.Int64 }
+type usage struct {
+	in, out, streams atomic.Int64
+	inRate, outRate  *bucket // nil when DeviceBandwidth is unlimited
+}
+
+func newUsage(bandwidth int64) *usage {
+	u := &usage{}
+	if bandwidth > 0 {
+		u.inRate, u.outRate = &bucket{rate: bandwidth}, &bucket{rate: bandwidth}
+	}
+	return u
+}
+
+// bucket paces writes to rate bytes per second; up to a second of unused rate can go out at once.
+type bucket struct {
+	mu   sync.Mutex
+	rate int64
+	next time.Time // when the bytes reserved so far are paid for
+}
+
+// wait reserves n bytes and sleeps until they are paid for.
+func (b *bucket) wait(n int) {
+	b.mu.Lock()
+	now := time.Now()
+	b.next = later(b.next, now.Add(-time.Second))
+	b.next = b.next.Add(time.Duration(n) * time.Second / time.Duration(b.rate))
+	d := b.next.Sub(now)
+	b.mu.Unlock()
+	time.Sleep(d) // returns at once when d <= 0
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
 
 func (u *usage) log(id, when string) {
 	in, out, n := u.in.Swap(0), u.out.Swap(0), u.streams.Swap(0)
@@ -104,9 +143,13 @@ type counter struct {
 	w    io.Writer
 	n    *atomic.Int64
 	last *atomic.Int64
+	rate *bucket // nil: unlimited
 }
 
 func (c counter) Write(p []byte) (int, error) {
+	if c.rate != nil {
+		c.rate.wait(len(p))
+	}
 	n, err := c.w.Write(p)
 	c.n.Add(int64(n))
 	c.last.Store(time.Now().UnixNano())

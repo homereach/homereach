@@ -248,7 +248,7 @@ func (r *Relay) handleBrowser(id string, c net.Conn) {
 	}
 	opened := time.Now()
 	var in, out atomic.Int64
-	pipe(c, st, r.limits.Idle, &in, &out)
+	pipe(c, st, r.limits.Idle, &in, &out, u.inRate, u.outRate)
 	u.streams.Add(1)
 	u.in.Add(in.Load())
 	u.out.Add(out.Load())
@@ -306,7 +306,7 @@ func (r *Relay) handleDevice(c net.Conn) {
 	r.sessions[id] = s
 	r.slots[id] = newSlots(int(min(h.MaxStreams, 1024)))
 	if r.usage[id] == nil { // kept across a replaced session, so counts are not lost
-		r.usage[id] = &usage{}
+		r.usage[id] = newUsage(r.limits.DeviceBandwidth)
 	}
 	r.mu.Unlock()
 	if old != nil {
@@ -495,8 +495,8 @@ func (r *Relay) onCtrl(id string, s *mux.Session, p []byte) {
 
 // pipe copies both ways between a browser connection and a stream, half-closing as each side finishes.
 // It closes both when no bytes move in either direction for idle (stalled or slowloris clients),
-// and counts bytes: in = browser to device, out = device to browser.
-func pipe(c net.Conn, st *mux.Stream, idle time.Duration, in, out *atomic.Int64) {
+// and counts bytes: in = browser to device, out = device to browser, each paced by its bucket if not nil.
+func pipe(c net.Conn, st *mux.Stream, idle time.Duration, in, out *atomic.Int64, inRate, outRate *bucket) {
 	var last atomic.Int64
 	last.Store(time.Now().UnixNano())
 	done := make(chan struct{})
@@ -520,14 +520,14 @@ func pipe(c net.Conn, st *mux.Stream, idle time.Duration, in, out *atomic.Int64)
 
 	errc := make(chan error, 2)
 	go func() {
-		_, err := io.Copy(counter{st, in, &last}, c)
+		_, err := io.Copy(counter{st, in, &last, inRate}, c)
 		if err == nil {
 			err = st.CloseWrite()
 		}
 		errc <- err
 	}()
 	go func() {
-		_, err := io.Copy(counter{c, out, &last}, st)
+		_, err := io.Copy(counter{c, out, &last, outRate}, st)
 		if cw, ok := c.(interface{ CloseWrite() error }); ok && err == nil {
 			err = cw.CloseWrite()
 		}

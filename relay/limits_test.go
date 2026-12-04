@@ -32,6 +32,27 @@ func TestWindowAndGauge(t *testing.T) {
 	}
 }
 
+// Two writers sharing a device's bucket get its rate between them, after a one-second burst.
+func TestBucketPaces(t *testing.T) {
+	b := &bucket{rate: 1 << 20} // 1 MB/s
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			for range 24 { // 24 × 32 KB = 768 KB each, 1.5 MB in all
+				b.wait(32 << 10)
+			}
+		})
+	}
+	wg.Wait()
+	if d := time.Since(start); d < 400*time.Millisecond || d > 900*time.Millisecond {
+		t.Fatalf("1.5 MB at 1 MB/s with a 1 s burst took %s, want about 500ms", d)
+	}
+	if u := newUsage(0); u.inRate != nil || u.outRate != nil {
+		t.Fatal("bandwidth 0 should be unlimited")
+	}
+}
+
 // relayWithSilentDevice starts a relay whose only device accepts streams and never answers.
 func relayWithSilentDevice(t *testing.T, l Limits, admit func(string) bool) (addr, host string) {
 	cert, leaf := selfSigned(t, "connect.test.local")
