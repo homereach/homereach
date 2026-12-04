@@ -449,11 +449,7 @@ func (r *Relay) pairOrKnown(id, token string) (bool, error) {
 	if known || err != nil || token == "" {
 		return known, err
 	}
-	ok, err := r.store.ConsumeToken(ctx, token)
-	if !ok || err != nil {
-		return false, err
-	}
-	return true, r.store.AddDevice(ctx, id)
+	return r.store.Pair(ctx, id, token)
 }
 
 func (r *Relay) onCtrl(id string, s *mux.Session, p []byte) {

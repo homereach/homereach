@@ -19,11 +19,10 @@ import (
 type Store interface {
 	// Known reports whether the device has been paired.
 	Known(ctx context.Context, deviceID string) (bool, error)
-	// ConsumeToken atomically uses up a pairing token, reporting whether it existed and had not expired.
+	// Pair uses up a pairing token and records the device as paired, reporting whether the token existed and
+	// had not expired. One call, so a store can tie the device to whoever issued the token (e.g. an account).
 	// token is untrusted device input.
-	ConsumeToken(ctx context.Context, token string) (bool, error)
-	// AddDevice records a newly paired device.
-	AddDevice(ctx context.Context, deviceID string) error
+	Pair(ctx context.Context, deviceID, token string) (bool, error)
 	// RemoveDevice unpairs a device; an error if it was not paired. It keeps the device's certificate.
 	RemoveDevice(ctx context.Context, deviceID string) error
 
@@ -62,6 +61,15 @@ func (s *FileStore) NewToken() (string, error) {
 	return tok, os.WriteFile(filepath.Join(dir, tok), nil, 0o600)
 }
 
+func (s *FileStore) Pair(ctx context.Context, id, tok string) (bool, error) {
+	ok, err := s.ConsumeToken(ctx, tok)
+	if !ok || err != nil {
+		return false, err
+	}
+	return true, s.AddDevice(ctx, id)
+}
+
+// ConsumeToken uses up a pairing token, reporting whether it existed and had not expired.
 func (s *FileStore) ConsumeToken(_ context.Context, tok string) (bool, error) {
 	if !tokenRe.MatchString(tok) { // untrusted input becomes a path
 		return false, nil
@@ -106,6 +114,7 @@ func (s *FileStore) RemoveDevice(_ context.Context, id string) error {
 	return err
 }
 
+// AddDevice records a device as paired, without a token.
 func (s *FileStore) AddDevice(_ context.Context, id string) error {
 	if !idRe.MatchString(id) {
 		return fmt.Errorf("invalid device id %q", id)
