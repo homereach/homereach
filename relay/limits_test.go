@@ -33,11 +33,12 @@ func TestWindowAndGauge(t *testing.T) {
 }
 
 // relayWithSilentDevice starts a relay whose only device accepts streams and never answers.
-func relayWithSilentDevice(t *testing.T, l Limits) (addr, host string) {
+func relayWithSilentDevice(t *testing.T, l Limits, admit func(string) bool) (addr, host string) {
 	cert, leaf := selfSigned(t, "connect.test.local")
 	store := NewFileStore(t.TempDir())
 	r := New("test.local", store, cert)
 	r.SetLimits(l)
+	r.Admit = admit
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +76,7 @@ func relayWithSilentDevice(t *testing.T, l Limits) (addr, host string) {
 func TestIdleStreamClosed(t *testing.T) {
 	l := DefaultLimits
 	l.Idle = 200 * time.Millisecond
-	addr, host := relayWithSilentDevice(t, l)
+	addr, host := relayWithSilentDevice(t, l, nil)
 
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -94,12 +95,32 @@ func TestIdleStreamClosed(t *testing.T) {
 	}
 }
 
+// A browser the Admit hook refuses is closed at once, before it reaches the device.
+func TestAdmitRefuses(t *testing.T) {
+	var asked atomic.Value
+	addr, host := relayWithSilentDevice(t, DefaultLimits, func(id string) bool { asked.Store(id); return false })
+
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	tc := tls.Client(c, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+	tc.SetDeadline(time.Now().Add(5 * time.Second)) // admitted, the silent device would hold it for Idle (2 min)
+	if err := tc.Handshake(); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("handshake ended with %v, want the relay to close a refused browser", err)
+	}
+	if id, _ := asked.Load().(string); id+".test.local" != host {
+		t.Fatalf("Admit asked about %q, want the device of %s", id, host)
+	}
+}
+
 // Connections over the per-IP rate are closed at accept, before any TLS work.
 func TestIPConnRate(t *testing.T) {
 	l := DefaultLimits
 	l.IPConnRate = 3
 	l.RateWindow = time.Hour
-	addr, _ := relayWithSilentDevice(t, l) // the device connection itself uses one
+	addr, _ := relayWithSilentDevice(t, l, nil) // the device connection itself uses one
 
 	closed := 0
 	for range 5 {

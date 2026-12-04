@@ -63,6 +63,10 @@ type Relay struct {
 	// Events, if set, receives online/offline, stream and certificate events. Set before Serve.
 	Events Events
 
+	// Admit, if set, is asked before each browser connection to a device; false closes the connection
+	// (e.g. a hosted relay's traffic quota). Called on the relay's goroutines: must return quickly. Set before Serve.
+	Admit func(deviceID string) bool
+
 	// Abuse is the operator's abuse contact email shown on the connect.D page; set before Serve.
 	Abuse string
 
@@ -221,7 +225,7 @@ func (r *Relay) handleBrowser(id string, c net.Conn) {
 	s, u, slots := r.sessions[id], r.usage[id], r.slots[id]
 	r.mu.Unlock()
 	ip := ipOf(c.RemoteAddr())
-	if s == nil || !r.devRate.allow(id) || !r.ipBrowser.acquire(ip) {
+	if s == nil || (r.Admit != nil && !r.Admit(id)) || !r.devRate.allow(id) || !r.ipBrowser.acquire(ip) {
 		c.Close()
 		return
 	}
