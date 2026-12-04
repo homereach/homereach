@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -146,9 +147,12 @@ func TestCtrl(t *testing.T) {
 
 	r.mu.Lock()
 	delete(r.issuing, id)
-	r.issued[id] = time.Now().Add(-47 * time.Hour)
 	r.mu.Unlock()
+	// The cap reads the certificate kept in the store, so it holds across relay restarts.
+	store.SaveCert(context.Background(), id, issuedAgo(t, 47*time.Hour))
 	ask(map[string]any{"op": "cert", "id": 7.0, "csr": csr}, "rate_limited")
+	store.SaveCert(context.Background(), id, issuedAgo(t, 49*time.Hour))
+	ask(map[string]any{"op": "cert", "id": 8.0, "csr": csr}, "ca_error") // past the cap: ordered again
 
 	select {
 	case <-s.Done():
@@ -190,4 +194,16 @@ func TestTokenExpiry(t *testing.T) {
 	if ok, _ := s.ConsumeToken(ctx, "../devices/x"); ok {
 		t.Fatal("malformed token accepted")
 	}
+}
+
+// issuedAgo returns a certificate whose NotBefore is d ago.
+func issuedAgo(t *testing.T, d time.Duration) []byte {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-d), NotAfter: time.Now().Add(90 * 24 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
 }

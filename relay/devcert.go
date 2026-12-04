@@ -21,8 +21,10 @@ import (
 // Device certificates (SPEC §6): the device sends a CSR for its serve key, the relay checks it and asks
 // its Issuer for the certificate. The serve key never leaves the device.
 
-// shortcut: in memory, so a relay restart resets it; move to Store when it matters for quota.
-const reissueAfter = 48 * time.Hour // Let's Encrypt allows 5 certificates per exact name per 7 days (SPEC §6)
+// reissueAfter caps issuance per device, counted from the NotBefore of the certificate kept in the Store,
+// so it survives restarts. Let's Encrypt allows 5 certificates per exact name per 7 days (SPEC §6); it
+// backdates NotBefore by an hour, which leaves the cap at 47 h at worst, still under that limit.
+const reissueAfter = 48 * time.Hour
 
 type certError struct{ code, msg string }
 
@@ -46,15 +48,11 @@ func (r *Relay) deviceCert(id, csrB64 string) (string, error) {
 	}
 
 	r.mu.Lock()
-	switch {
-	case r.issuing[id]:
+	if r.issuing[id] {
 		r.mu.Unlock()
 		return "", &certError{"busy", "an order for this device is already in progress"}
-	case time.Since(r.issued[id]) < reissueAfter:
-		r.mu.Unlock()
-		return "", &certError{"rate_limited", fmt.Sprintf("one certificate per device per %s", reissueAfter)}
 	}
-	r.issuing[id] = true
+	r.issuing[id] = true // held while reading the cap too, so two requests cannot both pass it
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
@@ -64,6 +62,13 @@ func (r *Relay) deviceCert(id, csrB64 string) (string, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	last, err := r.store.Cert(ctx, id)
+	if err != nil { // quota is at stake: refuse rather than order blind
+		return "", &certError{"ca_error", "store unavailable, retry later"}
+	}
+	if c, err := x509.ParseCertificate(last); err == nil && time.Since(c.NotBefore) < reissueAfter {
+		return "", &certError{"rate_limited", fmt.Sprintf("one certificate per device per %s", reissueAfter)}
+	}
 	chain, err := r.ca.Issue(ctx, name, der)
 	if err == nil && len(chain) == 0 {
 		err = errors.New("issuer returned no certificate")
@@ -71,9 +76,10 @@ func (r *Relay) deviceCert(id, csrB64 string) (string, error) {
 	if err != nil {
 		return "", &certError{"ca_error", err.Error()}
 	}
-	// Kept for revocation on unpair (SPEC §4). Issued either way: a store error must not cost the device its cert.
+	// Kept for revocation on unpair (SPEC §4) and the issuance cap. Delivered either way: a store error must
+	// not cost the device its cert.
 	if err := r.store.SaveCert(ctx, id, chain[0]); err != nil {
-		log.Printf("device %s: saving cert for revocation: %v", id, err)
+		log.Printf("device %s: saving cert: %v", id, err)
 	}
 	var out strings.Builder
 	for _, c := range chain {

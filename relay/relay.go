@@ -69,9 +69,8 @@ type Relay struct {
 	mu       sync.Mutex
 	sessions map[string]*mux.Session
 	usage    map[string]*usage
-	slots    map[string]*slots    // per device, sized by its HELLO max_streams
-	issuing  map[string]bool      // device IDs with an order in flight
-	issued   map[string]time.Time // last successful issuance per device
+	slots    map[string]*slots // per device, sized by its HELLO max_streams
+	issuing  map[string]bool   // device IDs with an order in flight
 }
 
 // New makes a relay for domain that keeps devices and tokens in store; cert serves connect.<domain>.
@@ -83,7 +82,6 @@ func New(domain string, store Store, cert tls.Certificate) *Relay {
 		usage:    map[string]*usage{},
 		slots:    map[string]*slots{},
 		issuing:  map[string]bool{},
-		issued:   map[string]time.Time{},
 		tlsCfg: &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			ClientAuth:   tls.RequireAnyClientCert, // identity = SPKI hash, no CA (SPEC §3)
@@ -484,9 +482,6 @@ func (r *Relay) onCtrl(id string, s *mux.Session, p []byte) {
 		return
 	}
 	if werr == nil && err == nil {
-		r.mu.Lock()
-		r.issued[id] = time.Now()
-		r.mu.Unlock()
 		log.Printf("device %s: cert issued", id)
 		if r.Events != nil {
 			r.Events.CertIssued(id)

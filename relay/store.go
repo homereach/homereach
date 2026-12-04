@@ -30,6 +30,8 @@ type Store interface {
 	// SaveCert records the leaf (DER) of the certificate last issued to a device, replacing any earlier one,
 	// so the relay can revoke it once the device is unpaired (SPEC §4).
 	SaveCert(ctx context.Context, deviceID string, der []byte) error
+	// Cert returns a device's saved certificate, nil if there is none. The relay's issuance cap reads it.
+	Cert(ctx context.Context, deviceID string) ([]byte, error)
 	// UnpairedCerts returns the saved certificates of devices that are no longer paired, by device ID.
 	UnpairedCerts(ctx context.Context) (map[string][]byte, error)
 	// DropCert forgets a device's saved certificate once it has been revoked or no longer needs to be.
@@ -128,6 +130,17 @@ func (s *FileStore) SaveCert(_ context.Context, id string, der []byte) error {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(dir, id))
+}
+
+func (s *FileStore) Cert(_ context.Context, id string) ([]byte, error) {
+	if !idRe.MatchString(id) {
+		return nil, fmt.Errorf("invalid device id %q", id)
+	}
+	der, err := os.ReadFile(filepath.Join(s.Dir, "certs", id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return der, err
 }
 
 func (s *FileStore) UnpairedCerts(ctx context.Context) (map[string][]byte, error) {
