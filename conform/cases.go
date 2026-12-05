@@ -27,6 +27,7 @@ const (
 	Pass Status = "PASS"
 	Fail Status = "FAIL"
 	Skip Status = "SKIP"
+	Warn Status = "WARN" // a SHOULD is not met
 )
 
 type Result struct {
@@ -46,6 +47,10 @@ type skip string
 
 func (e skip) Error() string { return string(e) }
 
+type warn string
+
+func (e warn) Error() string { return string(e) }
+
 func profiles() []profile {
 	all := []tcase{
 		{"hello", "§5.2", caseHello, false},
@@ -61,6 +66,8 @@ func profiles() []profile {
 		{"reset upload", "§5.3", caseResetUpload, false},
 		{"unknown CTRL", "§6", caseUnknownCtrl, false},
 		{"ping", "§5.5", casePing, false},
+		{"handshake timeout", "§8", caseHandshakeTimeout, false},
+		{"keep-alive idle", "§8", caseKeepAliveIdle, false},
 		// Last: each ends the session, and the device reconnects after its backoff.
 		{"over max_frame", "§5.1", caseOverFrame, true},
 		{"unknown frame type", "§5.1", caseUnknownType, true},
@@ -86,9 +93,12 @@ func (r *Relay) Run(firstWait time.Duration, onResult func(Result)) []Result {
 	add := func(p, c, spec string, t0 time.Time, detail string, err error) {
 		res := Result{Profile: p, Case: c, Spec: spec, Status: Pass, Detail: detail, Took: time.Since(t0)}
 		var sk skip
+		var wa warn
 		switch {
 		case errors.As(err, &sk):
 			res.Status, res.Detail = Skip, sk.Error()
+		case errors.As(err, &wa):
+			res.Status, res.Detail = Warn, wa.Error()
 		case err != nil:
 			res.Status, res.Detail = Fail, err.Error()
 		}
@@ -566,4 +576,62 @@ func expectProtocolError(s *session, sent string) (string, error) {
 		return "", fmt.Errorf("after %s the session ended with %v, want GOAWAY protocol_error", sent, s.s.Err())
 	}
 	return sent + " → GOAWAY protocol_error", nil
+}
+
+// streamEnd waits up to d for the device to end the stream (FIN or RST) and returns how long it took.
+func streamEnd(rd interface{ SetReadDeadline(time.Time) error }, r io.Reader, d time.Duration) (time.Duration, bool) {
+	t0 := time.Now()
+	rd.SetReadDeadline(t0.Add(d))
+	_, err := io.Copy(io.Discard, r)
+	return time.Since(t0), !errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+func caseHandshakeTimeout(r *Relay, s *session) (string, error) {
+	st, err := s.s.Open([]byte(`{"remote":"198.51.100.7:40001"}`))
+	if err != nil {
+		return "", fmt.Errorf("open stream: %w", err)
+	}
+	defer st.Close()
+	took, ended := streamEnd(st, st, 20*time.Second)
+	switch {
+	case !ended:
+		return "", warn("a stream with no ClientHello is still open after 20 s: devices SHOULD time out handshakes after about 10 s")
+	case took > 15*time.Second:
+		return "", warn(fmt.Sprintf("a stream with no ClientHello ended after %s: devices SHOULD time out handshakes after about 10 s", took.Round(time.Second)))
+	}
+	return fmt.Sprintf("a stream with no ClientHello ended after %s", took.Round(100*time.Millisecond)), nil
+}
+
+func caseKeepAliveIdle(r *Relay, s *session) (string, error) {
+	tc, _, err := r.browse(s, false, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tc.Close()
+	req := strings.Replace(string(request(s, "GET", "/", 0, r.auth())), "Connection: close", "Connection: keep-alive", 1)
+	tc.SetDeadline(time.Now().Add(20 * time.Second))
+	if _, err := tc.Write([]byte(req)); err != nil {
+		return "", err
+	}
+	br := bufio.NewReader(tc)
+	res, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return "", fmt.Errorf("GET /: reading response: %w", err)
+	}
+	if _, err := io.Copy(io.Discard, res.Body); err != nil {
+		return "", fmt.Errorf("GET /: reading body: %w", err)
+	}
+	// SPEC §8: 5–10 s idle, about 1 s (or close after each response) when declaring 1 or 2 streams.
+	limit, want := 12*time.Second, "5–10 s"
+	if s.hello.MaxStreams <= 2 {
+		limit, want = 3*time.Second, "about 1 s, or close after each response, with max_streams ≤ 2"
+	}
+	took, ended := streamEnd(tc, br, 20*time.Second)
+	switch {
+	case !ended:
+		return "", warn(fmt.Sprintf("an idle keep-alive connection is still open after 20 s: devices SHOULD close it after %s", want))
+	case took > limit:
+		return "", warn(fmt.Sprintf("an idle keep-alive connection closed after %s: devices SHOULD close it after %s", took.Round(time.Second), want))
+	}
+	return fmt.Sprintf("an idle keep-alive connection closed after %s", took.Round(100*time.Millisecond)), nil
 }

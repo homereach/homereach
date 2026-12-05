@@ -64,13 +64,15 @@ Cases run under three profiles. The device reconnects between them, after a `GOA
 | ping | §5.5 | a relay PING gets a PING with the ACK flag and the same value |
 | over max_frame | §5.1 | a CTRL one byte over the device's `max_frame` ends the session with `GOAWAY protocol_error`; the device reconnects |
 | unknown frame type | §5.1 | the same for an unknown frame type |
+| handshake timeout | §8 | a stream that never sends a ClientHello ends within 15 s (SHOULD about 10 s) |
+| keep-alive idle | §8 | an idle keep-alive connection closes within 12 s, or 3 s with `max_streams` ≤ 2 (SHOULD 5–10 s, about 1 s) |
 | reconnect | §5.5 | a new session after `GOAWAY normal` |
 
 Every request also checks that the stream ends with a mux `FIN` or `RST` within 5 s of the response. The
 relay frees the device's slot on that, not on TLS `close_notify`. A device that loses it stops
 answering once its few slots are held.
 
-Exit status is 1 if any case fails. `go test ./conform` runs the whole suite against the Go device.
+A missed SHOULD is reported as WARN, not FAIL. Exit status is 1 if any case fails. `go test ./conform` runs the whole suite against the Go device.
 
 ### What it caught
 
@@ -100,4 +102,3 @@ connections per 10 s). Reports corrupt responses with the first differing byte, 
   returns credit as it reads) and an unknown `ver`.
 - Renewal at 1/3 of the certificate's lifetime (§6), and certificate error replies (`busy`,
   `rate_limited`, `unsupported`).
-- Idle keep-alive timeouts and handshake timeouts on the device (§8 SHOULDs).
