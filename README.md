@@ -2,7 +2,7 @@
 
 Reach your devices, not their cloud.
 
-Homereach is an open protocol and reference implementation that makes IoT devices reachable from any browser
+Homereach™ is an open protocol and reference implementation that makes IoT devices reachable from any browser
 through a relay that can't read the traffic. The device dials out to the relay, so no port opens on the
 router, and browser TLS ends on the device itself: the relay only forwards encrypted bytes, routed by SNI.
 
@@ -67,4 +67,4 @@ go vet ./... && go test -race ./...
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The code is MIT; the name is not: Homereach™ is a trademark of Clement Jacob. Forks and other relays are welcome under a different name.
