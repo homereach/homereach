@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,6 +43,9 @@ type Config struct {
 	Dial     string         // dial address override, default <relay host>:443
 	RelayCAs *x509.CertPool // nil = system roots
 	OnOnline func(hostname string)
+
+	// Browser addresses: Block is refused, and when Allow is set only it is admitted.
+	Allow, Block []netip.Prefix
 }
 
 // Run keeps the device online until ctx ends. It reconnects with backoff and stops only
@@ -153,7 +157,7 @@ func connectOnce(ctx context.Context, cfg Config, host string, ident tls.Certifi
 	}
 	// Close idle keep-alives quickly: each one holds a device stream slot (SPEC §8).
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second}
-	srv.Serve(tls.NewListener(s, &tls.Config{
+	srv.Serve(tls.NewListener(filtered{s, cfg.Allow, cfg.Block}, &tls.Config{
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cur.Load(), nil },
 		NextProtos:     []string{"http/1.1"},
 	}))

@@ -3,6 +3,7 @@
 //	homereach 8080 -pair https://connect.example.com/pair/<token>   # first run: pairs, prints the URL and a password
 //	homereach 8080                                                   # afterwards
 //	homereach 3000 -name blog                                        # a second tunnel, its own identity and URL
+//	homereach 8123 -no-auth -allow 192.0.2.0/24                    # Home Assistant, reachable only from one network
 //	homereach password [-name blog]                                  # show a tunnel's generated password again
 package main
 
@@ -15,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -44,6 +46,8 @@ func main() {
 	fs.BoolVar(&cfg.NoAuth, "no-auth", false, "expose the target without authentication")
 	base := fs.String("state", filepath.Join(confDir, "homereach"), "state directory (keys, relay host, password)")
 	fs.StringVar(&cfg.Dial, "dial", "", "relay address override, host:port (testing)")
+	fs.Func("allow", "only admit browsers from these addresses: comma-separated IPs or CIDRs (repeatable)", prefixes(&cfg.Allow))
+	fs.Func("block", "refuse browsers from these addresses: comma-separated IPs or CIDRs (repeatable)", prefixes(&cfg.Block))
 	caFile := fs.String("relay-ca", "", "PEM file trusted for the relay instead of system roots (testing)")
 
 	args := os.Args[1:]
@@ -110,6 +114,25 @@ func main() {
 	defer stop()
 	if err := device.Run(ctx, cfg); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// prefixes parses "10.0.0.0/8,203.0.113.5" into dst; a bare IP is a single-address prefix.
+func prefixes(dst *[]netip.Prefix) func(string) error {
+	return func(v string) error {
+		for _, f := range strings.Split(v, ",") {
+			f = strings.TrimSpace(f)
+			p, err := netip.ParsePrefix(f)
+			if err != nil {
+				ip, err2 := netip.ParseAddr(f)
+				if err2 != nil {
+					return err
+				}
+				p = netip.PrefixFrom(ip.Unmap(), ip.Unmap().BitLen())
+			}
+			*dst = append(*dst, p.Masked())
+		}
+		return nil
 	}
 }
 
