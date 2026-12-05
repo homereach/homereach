@@ -17,23 +17,28 @@ import (
 // approves the code in the dashboard, signed in, and the link pairs this one tunnel.
 func login(ctx context.Context, service string) (string, error) {
 	var start struct {
-		DeviceCode              string `json:"device_code"`
-		UserCode                string `json:"user_code"`
-		VerificationURI         string `json:"verification_uri"`
-		VerificationURIComplete string `json:"verification_uri_complete"`
-		ExpiresIn               int    `json:"expires_in"`
-		Interval                int    `json:"interval"`
+		DeviceCode       string `json:"device_code"`
+		UserCode         string `json:"user_code"`
+		VerificationURI  string `json:"verification_uri"`
+		ExpiresIn        int    `json:"expires_in"`
+		Interval         int    `json:"interval"`
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
 	}
 	if err := post(ctx, service+"/api/login", nil, &start); err != nil {
 		return "", fmt.Errorf("login: %w", err)
+	}
+	if start.Error != "" {
+		return "", fmt.Errorf("login: %s %s", start.Error, start.ErrorDescription)
 	}
 	if start.DeviceCode == "" || start.UserCode == "" {
 		return "", errors.New("login: the service sent no code")
 	}
 	fmt.Printf("To pair this tunnel, open %s and enter  %s\n", start.VerificationURI, start.UserCode)
+	// The page, not the code: the service never fills the code in for you, against phishing.
 	if isTerminal() {
-		if code, err := qr.Encode(start.VerificationURIComplete, qr.L); err == nil {
-			fmt.Print("or scan:\n", qrText(code))
+		if code, err := qr.Encode(start.VerificationURI, qr.L); err == nil {
+			fmt.Print("or scan to open it on your phone:\n", qrText(code))
 		}
 	}
 	interval := max(time.Duration(start.Interval)*time.Second, time.Second)

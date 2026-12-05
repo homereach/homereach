@@ -16,8 +16,8 @@ func TestLogin(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/login":
 			json.NewEncoder(w).Encode(map[string]any{"device_code": "dev", "user_code": "BCDF-GHJK",
-				"verification_uri": "https://app.test/activate", "verification_uri_complete": "https://app.test/activate?code=BCDF-GHJK",
-				"expires_in": 60, "interval": 1})
+				"verification_uri": "https://app.test/activate",
+				"expires_in":       60, "interval": 1})
 		case "/api/login/poll":
 			if r.FormValue("device_code") != "dev" {
 				w.WriteHeader(400)
@@ -50,5 +50,15 @@ func TestLogin(t *testing.T) {
 	defer refuse.Close()
 	if _, err := login(context.Background(), refuse.URL); err == nil || !strings.Contains(err.Error(), "1 tunnel") {
 		t.Fatalf("refused: %v", err)
+	}
+
+	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(429)
+		json.NewEncoder(w).Encode(map[string]string{"error": "slow_down", "error_description": "too many login attempts"})
+	}))
+	defer limited.Close()
+	if _, err := login(context.Background(), limited.URL); err == nil || !strings.Contains(err.Error(), "too many login attempts") {
+		t.Fatalf("rate limited: %v", err)
 	}
 }
