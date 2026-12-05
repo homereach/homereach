@@ -39,6 +39,7 @@ type Result struct {
 type tcase struct {
 	name, spec string
 	run        func(r *Relay, s *session) (string, error)
+	ends       bool // the case ends the session on purpose; the device must reconnect
 }
 
 type skip string
@@ -47,23 +48,27 @@ func (e skip) Error() string { return string(e) }
 
 func profiles() []profile {
 	all := []tcase{
-		{"hello", "§5.2", caseHello},
-		{"certificate", "§6", caseCert},
-		{"browser TLS", "§8", caseServeTLS},
-		{"resumption", "§8", caseResumption},
-		{"auth", "§8", caseAuth},
-		{"origin", "§8", caseOrigin},
-		{"integrity", "§5.4", caseIntegrity},
-		{"parallel", "§5.3", caseParallel},
-		{"over max_streams", "§5.3", caseOverLimit},
-		{"reset download", "§5.3", caseResetDownload},
-		{"reset upload", "§5.3", caseResetUpload},
-		{"unknown CTRL", "§6", caseUnknownCtrl},
+		{"hello", "§5.2", caseHello, false},
+		{"certificate", "§6", caseCert, false},
+		{"browser TLS", "§8", caseServeTLS, false},
+		{"resumption", "§8", caseResumption, false},
+		{"auth", "§8", caseAuth, false},
+		{"origin", "§8", caseOrigin, false},
+		{"integrity", "§5.4", caseIntegrity, false},
+		{"parallel", "§5.3", caseParallel, false},
+		{"over max_streams", "§5.3", caseOverLimit, false},
+		{"reset download", "§5.3", caseResetDownload, false},
+		{"reset upload", "§5.3", caseResetUpload, false},
+		{"unknown CTRL", "§6", caseUnknownCtrl, false},
+		{"ping", "§5.5", casePing, false},
+		// Last: each ends the session, and the device reconnects after its backoff.
+		{"over max_frame", "§5.1", caseOverFrame, true},
+		{"unknown frame type", "§5.1", caseUnknownType, true},
 	}
 	load := []tcase{
-		{"integrity", "§5.4", caseIntegrity},
-		{"parallel", "§5.3", caseParallel},
-		{"reset download", "§5.3", caseResetDownload},
+		{"integrity", "§5.4", caseIntegrity, false},
+		{"parallel", "§5.3", caseParallel, false},
+		{"reset download", "§5.3", caseResetDownload, false},
 	}
 	return []profile{
 		{name: "baseline", hello: mux.Hello{Window: 256 << 10, MaxStreams: 1024, MaxFrame: 16 << 10}, cases: all},
@@ -117,6 +122,19 @@ func (r *Relay) Run(firstWait time.Duration, onResult func(Result)) []Result {
 		for _, c := range p.cases {
 			t0 := time.Now()
 			detail, err := c.run(r, s)
+			if c.ends {
+				s.s.Close() // ended by the device already, unless the case failed
+				ns, werr := r.waitSession(s, 30*time.Second)
+				if err == nil && werr == nil {
+					detail += ", then reconnected"
+				}
+				add(p.name, c.name, c.spec, t0, detail, errors.Join(err, werr))
+				if werr != nil {
+					return out
+				}
+				s = ns
+				continue
+			}
 			select {
 			case <-s.s.Done():
 				err = fmt.Errorf("session ended during the case: %v; %v", s.s.Err(), err)
@@ -504,4 +522,48 @@ func caseUnknownCtrl(r *Relay, s *session) (string, error) {
 		return "", err
 	}
 	return "ignored, session intact", nil
+}
+
+func casePing(r *Relay, s *session) (string, error) {
+	rtt, err := s.s.Ping(5 * time.Second)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("ACK with the same value in %s", rtt.Round(time.Microsecond)), nil
+}
+
+// The raw frame types of SPEC §5.1, for frames the mux would never send on its own.
+const (
+	frameCtrl    = 6
+	frameUnknown = 0x7f
+)
+
+func caseOverFrame(r *Relay, s *session) (string, error) {
+	n := s.hello.MaxFrame + 1
+	if err := s.s.WriteFrame(frameCtrl, 0, 0, n, make([]byte, n)); err != nil {
+		return "", err
+	}
+	return expectProtocolError(s, fmt.Sprintf("a %d-byte CTRL (max_frame %d)", n, s.hello.MaxFrame))
+}
+
+func caseUnknownType(r *Relay, s *session) (string, error) {
+	if err := s.s.WriteFrame(frameUnknown, 0, 0, 0, nil); err != nil {
+		return "", err
+	}
+	return expectProtocolError(s, fmt.Sprintf("frame type %#x", frameUnknown))
+}
+
+// expectProtocolError waits for the device to end the session with GOAWAY protocol_error.
+func expectProtocolError(s *session, sent string) (string, error) {
+	select {
+	case <-s.s.Done():
+	case <-time.After(5 * time.Second):
+		s.s.Close()
+		return "", fmt.Errorf("after %s the session is still open: the device must send GOAWAY protocol_error and close", sent)
+	}
+	var ga mux.GoAwayError
+	if !errors.As(s.s.Err(), &ga) || ga.Code != mux.GoProtocol {
+		return "", fmt.Errorf("after %s the session ended with %v, want GOAWAY protocol_error", sent, s.s.Err())
+	}
+	return sent + " → GOAWAY protocol_error", nil
 }

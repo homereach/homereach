@@ -65,7 +65,7 @@ Waiting up to %s for the device...
 	counts := map[conform.Status]int{}
 	r.Run(*wait, func(res conform.Result) {
 		counts[res.Status]++
-		fmt.Printf("%s  %-8s  %-17s %-5s %s (%s)\n", res.Status, res.Profile, res.Case, res.Spec, res.Detail, res.Took.Round(time.Millisecond))
+		fmt.Printf("%s  %-8s  %-18s %-5s %s (%s)\n", res.Status, res.Profile, res.Case, res.Spec, res.Detail, res.Took.Round(time.Millisecond))
 	})
 	fmt.Printf("\n%d passed, %d failed, %d skipped\n", counts[conform.Pass], counts[conform.Fail], counts[conform.Skip])
 	if counts[conform.Fail] > 0 || counts[conform.Pass] == 0 {

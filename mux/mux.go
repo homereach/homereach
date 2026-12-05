@@ -146,6 +146,8 @@ type Session struct {
 	streams map[uint32]*Stream // nil once closed
 	nextID  uint32
 	err     error
+	pings   map[uint32]chan struct{} // our PINGs awaiting their ACK, by value
+	pingSeq uint32
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -153,7 +155,7 @@ type Session struct {
 
 // NewSession starts a session after both HELLOs were exchanged. acceptStreams is true on the device side.
 func NewSession(conn net.Conn, local, peer Hello, acceptStreams bool, onCtrl func(*Session, []byte)) *Session {
-	s := &Session{conn: conn, local: local, peer: peer, onCtrl: onCtrl, streams: map[uint32]*Stream{}, done: make(chan struct{})}
+	s := &Session{conn: conn, local: local, peer: peer, onCtrl: onCtrl, streams: map[uint32]*Stream{}, pings: map[uint32]chan struct{}{}, done: make(chan struct{})}
 	if acceptStreams {
 		s.accept = make(chan *Stream, local.MaxStreams)
 	}
@@ -199,6 +201,38 @@ func (s *Session) Accept() (net.Conn, error) {
 	case <-s.done:
 		return nil, net.ErrClosed
 	}
+}
+
+// Ping sends a PING and waits for its ACK with the same value (SPEC §5.5), returning the round trip.
+func (s *Session) Ping(timeout time.Duration) (time.Duration, error) {
+	ack := make(chan struct{})
+	s.mu.Lock()
+	s.pingSeq++
+	v := s.pingSeq | 1<<31 // apart from pingLoop's Unix times
+	s.pings[v] = ack
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pings, v)
+		s.mu.Unlock()
+	}()
+	t0 := time.Now()
+	if err := s.write(tPing, 0, 0, v, nil); err != nil {
+		return 0, err
+	}
+	select {
+	case <-ack:
+		return time.Since(t0), nil
+	case <-s.done:
+		return 0, net.ErrClosed
+	case <-time.After(timeout):
+		return 0, fmt.Errorf("no PING ACK with value %d within %s", v, timeout)
+	}
+}
+
+// WriteFrame writes one raw frame with no checks, for conformance tests that send malformed frames.
+func (s *Session) WriteFrame(typ uint8, flags uint16, stream, length uint32, payload []byte) error {
+	return s.write(typ, flags, stream, length, payload)
 }
 
 func (s *Session) Addr() net.Addr { return addr("homereach") }
@@ -283,6 +317,13 @@ func (s *Session) readFrames() error {
 				if err := s.write(tPing, fAck, 0, h.length, nil); err != nil {
 					return err
 				}
+			} else {
+				s.mu.Lock()
+				if ack, ok := s.pings[h.length]; ok {
+					close(ack)
+					delete(s.pings, h.length)
+				}
+				s.mu.Unlock()
 			}
 		case tGoAway:
 			return GoAwayError{h.length}

@@ -61,6 +61,9 @@ Cases run under three profiles. The device reconnects between them, after a `GOA
 | over max_streams | §5.3 | the stream past `max_streams` gets RST; slots free once the others close |
 | reset download / upload | §5.3 | `min(max_streams, 8) + 1` streams aborted with RST mid-transfer, then a request still succeeds |
 | unknown CTRL | §6 | an unknown `op` is ignored, the session survives |
+| ping | §5.5 | a relay PING gets a PING with the ACK flag and the same value |
+| over max_frame | §5.1 | a CTRL one byte over the device's `max_frame` ends the session with `GOAWAY protocol_error`; the device reconnects |
+| unknown frame type | §5.1 | the same for an unknown frame type |
 | reconnect | §5.5 | a new session after `GOAWAY normal` |
 
 Every request also checks that the stream ends with a mux `FIN` or `RST` within 5 s of the response. The
@@ -78,6 +81,8 @@ Against the Rust library spike, with each bug reintroduced:
   `bad record MAC`;
 - a FIN was dropped when the outgoing queue was full: **integrity** and **parallel** fail on the end-of-stream check;
 - 1 in 128 identity certificates had a serial with a leading zero byte, which Go rejects: **connect** fails.
+- on a protocol error the session closed without GOAWAY (the writer was dropped before sending it):
+  **over max_frame** fails. Found by the case itself, not reintroduced.
 
 ## `tunnel` mode
 
@@ -91,9 +96,8 @@ connections per 10 s). Reports corrupt responses with the first differing byte, 
 
 ## Not covered yet
 
-- PING: the relay side pings only after 30 s of silence, which is too slow to wait for.
-- Protocol errors: frames over credit or `max_frame`, unknown frame types, which must end the session with
-  `GOAWAY protocol_error`.
+- Protocol errors still untested: DATA over the stream's credit (hard to trigger reliably, because the device
+  returns credit as it reads) and an unknown `ver`.
 - Renewal at 1/3 of the certificate's lifetime (§6), and certificate error replies (`busy`,
   `rate_limited`, `unsupported`).
 - Idle keep-alive timeouts and handshake timeouts on the device (§8 SHOULDs).
