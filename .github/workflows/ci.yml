@@ -1,7 +1,7 @@
-name: test
+name: CI
 on: [push, pull_request]
 jobs:
-  go:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -18,7 +18,7 @@ jobs:
       - run: go test -race ./...
 
   # The targets the binaries ship for: laptops, servers, Raspberry Pi and OpenWrt routers.
-  cross:
+  cross-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
