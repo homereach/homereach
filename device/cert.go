@@ -31,7 +31,13 @@ var errUnsupported = errors.New("relay does not issue device certificates")
 
 // keepCert gets a public certificate from the relay when the current one is self-signed or has less
 // than a third of its lifetime left (SPEC §6), and swaps it in without dropping connections.
-func keepCert(s *mux.Session, path, host string, cur *atomic.Pointer[tls.Certificate], replies <-chan ctrlReply) {
+func keepCert(s *mux.Session, path, host string, cur *atomic.Pointer[tls.Certificate], replies <-chan ctrlReply, onPublic func(string)) {
+	public := func() {
+		if onPublic != nil {
+			onPublic(host)
+			onPublic = nil // once per session
+		}
+	}
 	for id := 1; ; id++ {
 		wait := 12 * time.Hour
 		need := needsCert(cur.Load().Leaf)
@@ -42,6 +48,7 @@ func keepCert(s *mux.Session, path, host string, cur *atomic.Pointer[tls.Certifi
 			}
 			switch {
 			case errors.Is(err, errUnsupported):
+				log.Printf("certificate: the relay does not issue certificates; https://%s keeps a self-signed one, so browsers warn", host)
 				return
 			case err != nil:
 				log.Printf("certificate: %v", err)
@@ -52,7 +59,9 @@ func keepCert(s *mux.Session, path, host string, cur *atomic.Pointer[tls.Certifi
 				need = false
 			}
 		}
-		if !need { // wake at the renewal point, so short-lived certificates renew in time too
+		if !need {
+			public()
+			// Wake at the renewal point, so short-lived certificates renew in time too.
 			wait = min(wait, max(time.Until(renewAt(cur.Load().Leaf)), time.Second))
 		}
 		select {

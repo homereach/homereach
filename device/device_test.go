@@ -160,3 +160,14 @@ func TestDeviceThroughRelay(t *testing.T) {
 	check(host2)
 	stop()
 }
+
+func TestTargetDownPage(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	target := ln.Addr().String()
+	ln.Close() // nothing listens there now
+	w := httptest.NewRecorder()
+	proxy(target).ServeHTTP(w, httptest.NewRequest("GET", "https://x/", nil))
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), target) {
+		t.Fatalf("status %d, body %q", w.Code, w.Body.String())
+	}
+}

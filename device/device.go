@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"math/big"
 	mrand "math/rand/v2"
@@ -43,6 +44,9 @@ type Config struct {
 	Dial     string         // dial address override, default <relay host>:443
 	RelayCAs *x509.CertPool // nil = system roots
 	OnOnline func(hostname string)
+	// OnPublic is called once per session when the device serves a public certificate, so browsers open
+	// https://<hostname> without a warning: at once if it already has one, else when the relay sends it.
+	OnPublic func(hostname string)
 
 	// Browser addresses: Block is refused, and when Allow is set only it is admitted.
 	Allow, Block []netip.Prefix
@@ -144,7 +148,7 @@ func connectOnce(ctx context.Context, cfg Config, host string, ident tls.Certifi
 			}
 		}
 	})
-	go keepCert(s, servePath, peer.Hostname, &cur, replies)
+	go keepCert(s, servePath, peer.Hostname, &cur, replies, cfg.OnPublic)
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -188,11 +192,27 @@ func relayHost(cfg Config) (string, string, error) {
 
 func proxy(target string) http.Handler {
 	u := &url.URL{Scheme: "http", Host: target}
-	return &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
-		pr.SetURL(u)
-		pr.SetXForwarded() // X-Forwarded-For carries the browser address the relay reported
-	}}
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(u)
+			pr.SetXForwarded() // X-Forwarded-For carries the browser address the relay reported
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			log.Printf("local server %s: %v", target, err)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusBadGateway)
+			fmt.Fprintf(w, targetDown, html.EscapeString(target))
+		},
+	}
 }
+
+// targetDown is shown when the tunnel works but the local server does not answer.
+const targetDown = `<!doctype html><meta name="viewport" content="width=device-width"><title>Local server not answering</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 1em;color:#222}code{background:#eee;padding:0 .2em}</style>
+<h1>Local server not answering</h1>
+<p>The tunnel is up, but nothing answers at <code>%s</code> on the machine running <code>homereach</code>.</p>
+<p>Start the server there, then <a href="">reload</a>.</p>`
 
 func basicAuth(user, pass string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
