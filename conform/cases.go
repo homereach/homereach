@@ -68,6 +68,7 @@ func profiles() []profile {
 		{"ping", "§5.5", casePing, false},
 		{"handshake timeout", "§8", caseHandshakeTimeout, false},
 		{"keep-alive idle", "§8", caseKeepAliveIdle, false},
+		{"renewal", "§6", caseRenewal, false},
 		// Last: each ends the session, and the device reconnects after its backoff.
 		{"over max_frame", "§5.1", caseOverFrame, true},
 		{"unknown frame type", "§5.1", caseUnknownType, true},
@@ -634,4 +635,27 @@ func caseKeepAliveIdle(r *Relay, s *session) (string, error) {
 		return "", warn(fmt.Sprintf("an idle keep-alive connection closed after %s: devices SHOULD close it after %s", took.Round(time.Second), want))
 	}
 	return fmt.Sprintf("an idle keep-alive connection closed after %s", took.Round(100*time.Millisecond)), nil
+}
+
+func caseRenewal(r *Relay, s *session) (string, error) {
+	r.mu.Lock()
+	first, due := r.firstSerial, r.renewDue
+	r.mu.Unlock()
+	if first == nil {
+		return "", skip("the device kept a certificate from an earlier run: start it with fresh state to test renewal")
+	}
+	select {
+	case <-r.renewal:
+	case <-time.After(time.Until(due) + 15*time.Second):
+		return "", fmt.Errorf("no renewal request within 15 s of the point where a third of the certificate's %s lifetime is left", certLife)
+	}
+	time.Sleep(time.Second) // let the device handle the error reply
+	cs, err := r.servedLeaf(s)
+	if err != nil {
+		return "", fmt.Errorf("after a rate_limited reply: %w", err)
+	}
+	if cs.PeerCertificates[0].SerialNumber.Cmp(first) != 0 {
+		return "", errors.New("after a rate_limited reply the device serves another certificate: it must keep its current one")
+	}
+	return fmt.Sprintf("renewal requested at 2/3 of a %s lifetime; after a rate_limited reply the session and certificate are kept", certLife), nil
 }

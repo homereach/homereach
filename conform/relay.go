@@ -53,6 +53,13 @@ type Relay struct {
 	cur     *session
 	changed chan struct{} // closed when cur changes
 	lastErr error         // why the last device connection failed before a session started
+
+	// Certificates: the first is short-lived so the device renews during the run; the renewal gets an
+	// error reply, and later requests (after reconnects) get long-lived certificates.
+	issued      int
+	firstSerial *big.Int
+	renewDue    time.Time
+	renewal     chan struct{} // closed when the renewal request came
 }
 
 type session struct {
@@ -82,12 +89,13 @@ func New(opt Options) (*Relay, error) {
 	if opt.Auth == "" && !opt.NoAuth {
 		return nil, errors.New("set Auth to the credentials the device requires, or NoAuth if it runs without (SPEC §8)")
 	}
-	r := &Relay{opt: opt, changed: make(chan struct{}), profile: profiles()[0]}
+	r := &Relay{opt: opt, changed: make(chan struct{}), profile: profiles()[0], renewal: make(chan struct{})}
 	if err := r.loadCA(); err != nil {
 		return nil, err
 	}
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	der, err := r.issue(&key.PublicKey, "connect."+opt.Domain, 30*24*time.Hour)
+	now := time.Now()
+	der, err := r.issue(&key.PublicKey, "connect."+opt.Domain, now.Add(-time.Hour), now.Add(30*24*time.Hour))
 	if err != nil {
 		return nil, err
 	}
@@ -167,13 +175,13 @@ func serial() *big.Int {
 	return n
 }
 
-func (r *Relay) issue(pub any, host string, life time.Duration) ([]byte, error) {
+func (r *Relay) issue(pub any, host string, from, to time.Time) ([]byte, error) {
 	return x509.CreateCertificate(rand.Reader, &x509.Certificate{
 		SerialNumber: serial(),
 		Subject:      pkix.Name{CommonName: host},
 		DNSNames:     []string{host},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(life),
+		NotBefore:    from,
+		NotAfter:     to,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}, r.ca, pub, r.caKey)
@@ -297,7 +305,16 @@ func (r *Relay) onCtrl(s *session, b []byte) {
 	}
 	switch m.Op {
 	case "cert":
-		chain, err := r.sign(s.host, m.CSR)
+		r.mu.Lock()
+		n := r.issued
+		r.issued++
+		r.mu.Unlock()
+		if n == 1 { // the renewal of the short-lived first certificate
+			reply(map[string]any{"op": "error", "code": "rate_limited", "msg": "conformance: renewal refused on purpose"})
+			close(r.renewal)
+			return
+		}
+		chain, err := r.sign(s.host, m.CSR, n == 0)
 		select {
 		case s.csr <- err:
 		default:
@@ -314,7 +331,10 @@ func (r *Relay) onCtrl(s *session, b []byte) {
 }
 
 // sign checks a device CSR against SPEC §6 and returns a PEM chain (leaf, then the test CA).
-func (r *Relay) sign(host, b64 string) ([]byte, error) {
+// certLife is the lifetime of the device's first certificate: renewal is due after two thirds of it.
+const certLife = 45 * time.Second
+
+func (r *Relay) sign(host, b64 string, short bool) ([]byte, error) {
 	der, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return nil, fmt.Errorf("csr is not base64: %w", err)
@@ -332,9 +352,20 @@ func (r *Relay) sign(host, b64 string) ([]byte, error) {
 	if !slices.Equal(csr.DNSNames, []string{host}) || len(csr.IPAddresses)+len(csr.EmailAddresses)+len(csr.URIs) > 0 {
 		return nil, fmt.Errorf("CSR SANs %v, want exactly [%s]", csr.DNSNames, host)
 	}
-	leaf, err := r.issue(csr.PublicKey, host, 90*24*time.Hour)
+	now := time.Now()
+	from, to := now.Add(-time.Hour), now.Add(90*24*time.Hour)
+	if short {
+		from, to = now.Add(-time.Second), now.Add(certLife-time.Second)
+	}
+	leaf, err := r.issue(csr.PublicKey, host, from, to)
 	if err != nil {
 		return nil, err
+	}
+	if short {
+		c, _ := x509.ParseCertificate(leaf)
+		r.mu.Lock()
+		r.firstSerial, r.renewDue = c.SerialNumber, to.Add(-certLife/3)
+		r.mu.Unlock()
 	}
 	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf})
 	return append(chain, r.CAPEM...), nil

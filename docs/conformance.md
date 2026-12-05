@@ -66,6 +66,7 @@ Cases run under three profiles. The device reconnects between them, after a `GOA
 | unknown frame type | §5.1 | the same for an unknown frame type |
 | handshake timeout | §8 | a stream that never sends a ClientHello ends within 15 s (SHOULD about 10 s) |
 | keep-alive idle | §8 | an idle keep-alive connection closes within 12 s, or 3 s with `max_streams` ≤ 2 (SHOULD 5–10 s, about 1 s) |
+| renewal | §6 | the first certificate lives 45 s; the device asks again when a third is left, gets `rate_limited`, and keeps its session and certificate. Later requests get 90-day certificates |
 | reconnect | §5.5 | a new session after `GOAWAY normal` |
 
 Every request also checks that the stream ends with a mux `FIN` or `RST` within 5 s of the response. The
@@ -100,5 +101,5 @@ connections per 10 s). Reports corrupt responses with the first differing byte, 
 
 - Protocol errors still untested: DATA over the stream's credit (hard to trigger reliably, because the device
   returns credit as it reads) and an unknown `ver`.
-- Renewal at 1/3 of the certificate's lifetime (§6), and certificate error replies (`busy`,
-  `rate_limited`, `unsupported`).
+- Certificate error replies other than `rate_limited`: `busy` and `ca_error` should behave the same; `unsupported`
+  (the device keeps its self-signed certificate and stops asking) needs a relay that refuses the first request.

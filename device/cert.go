@@ -34,7 +34,8 @@ var errUnsupported = errors.New("relay does not issue device certificates")
 func keepCert(s *mux.Session, path, host string, cur *atomic.Pointer[tls.Certificate], replies <-chan ctrlReply) {
 	for id := 1; ; id++ {
 		wait := 12 * time.Hour
-		if needsCert(cur.Load().Leaf) {
+		need := needsCert(cur.Load().Leaf)
+		if need {
 			c, err := requestCert(s, id, host, cur.Load(), replies)
 			if err == nil {
 				err = saveCert(path, c)
@@ -48,7 +49,11 @@ func keepCert(s *mux.Session, path, host string, cur *atomic.Pointer[tls.Certifi
 			default:
 				cur.Store(c)
 				log.Printf("certificate: public certificate for %s installed, valid until %s", host, c.Leaf.NotAfter.Format(time.DateOnly))
+				need = false
 			}
+		}
+		if !need { // wake at the renewal point, so short-lived certificates renew in time too
+			wait = min(wait, max(time.Until(renewAt(cur.Load().Leaf)), time.Second))
 		}
 		select {
 		case <-s.Done():
@@ -62,7 +67,12 @@ func needsCert(leaf *x509.Certificate) bool {
 	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
 		return true // self-signed
 	}
-	return time.Until(leaf.NotAfter) < leaf.NotAfter.Sub(leaf.NotBefore)/3
+	return !time.Now().Before(renewAt(leaf))
+}
+
+// renewAt is when a third of the certificate's lifetime is left (SPEC §6).
+func renewAt(leaf *x509.Certificate) time.Time {
+	return leaf.NotAfter.Add(-leaf.NotAfter.Sub(leaf.NotBefore) / 3)
 }
 
 // requestCert sends a CSR for the current serve key, so the key never leaves the device.
