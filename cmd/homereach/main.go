@@ -1,6 +1,7 @@
 // homereach exposes a local HTTP server through a Homereach relay.
 //
-//	homereach 8080 -pair https://connect.example.com/pair/<token>   # first run: pairs, prints the URL and a password
+//	homereach 8080                                                   # first run: approve a code in the dashboard, then the URL and a password
+//	homereach 8080 -pair https://connect.example.com/pair/<token>   # first run on a self-hosted relay
 //	homereach 8080                                                   # afterwards
 //	homereach 3000 -name blog                                        # a second tunnel, its own identity and URL
 //	homereach 8123 -no-auth -allow 192.0.2.0/24                    # Home Assistant, reachable only from one network
@@ -48,6 +49,7 @@ func main() {
 	fs.StringVar(&cfg.Dial, "dial", "", "relay address override, host:port (testing)")
 	fs.Func("allow", "only admit browsers from these addresses: comma-separated IPs or CIDRs (repeatable)", prefixes(&cfg.Allow))
 	fs.Func("block", "refuse browsers from these addresses: comma-separated IPs or CIDRs (repeatable)", prefixes(&cfg.Block))
+	service := fs.String("service", "https://app.homereach.dev", "hosted service that pairs new tunnels by login, when no -pair link is given")
 	caFile := fs.String("relay-ca", "", "PEM file trusted for the relay instead of system roots (testing)")
 
 	args := os.Args[1:]
@@ -85,6 +87,13 @@ func main() {
 		log.Fatal(err)
 	}
 	cfg.StateDir = dir
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if _, err := os.Stat(filepath.Join(dir, "relay")); errors.Is(err, os.ErrNotExist) && cfg.PairURL == "" {
+		if cfg.PairURL, err = login(ctx, strings.TrimSuffix(*service, "/")); err != nil {
+			log.Fatal(err)
+		}
+	}
 	if cfg.Auth == "" && !cfg.NoAuth {
 		auth, created, err := generatedAuth(dir)
 		if err != nil {
@@ -111,8 +120,6 @@ func main() {
 	b := &banner{target: cfg.Target}
 	cfg.OnOnline, cfg.OnPublic = b.online, b.public
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if err := device.Run(ctx, cfg); err != nil {
 		log.Fatal(err)
 	}
