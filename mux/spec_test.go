@@ -86,7 +86,7 @@ func TestProtocolErrorsSendGoAway(t *testing.T) {
 		{"DATA beyond credit (§5.4)", true, func(p *rawPeer) {
 			p.send(tOpen, 0, 1, 2, []byte("{}"))
 			p.send(tData, 0, 1, testLocal.Window, make([]byte, testLocal.Window)) // exactly the credit: fine
-			p.send(tData, 0, 1, 1, []byte{0})                                    // one byte too many
+			p.send(tData, 0, 1, 1, []byte{0})                                     // one byte too many
 		}},
 	}
 	for _, tc := range cases {

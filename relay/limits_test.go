@@ -19,6 +19,7 @@ import (
 
 func TestWindowAndGauge(t *testing.T) {
 	w := newWindow(time.Hour, 2)
+	//lint:ignore SA4000 each call takes a slot: the repetition is the test
 	if !w.allow("a") || !w.allow("a") || w.allow("a") || !w.allow("b") {
 		t.Fatal("window: want 2 per key")
 	}
@@ -229,6 +230,7 @@ func TestBrowsersQueueForSmallDevice(t *testing.T) {
 func TestSlotsFairHandoff(t *testing.T) {
 	s := newSlots(2)
 	never := make(chan time.Time)
+	//lint:ignore SA4000 each call takes a slot: the repetition is the test
 	if !s.acquire("heavy", never, nil) || !s.acquire("heavy", never, nil) {
 		t.Fatal("lone client could not use every slot")
 	}
