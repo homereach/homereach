@@ -5,7 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"rsc.io/qr"
 )
 
 func TestParseTarget(t *testing.T) {
@@ -62,5 +66,21 @@ func TestGeneratedAuth(t *testing.T) {
 	b, created, err := generatedAuth(dir)
 	if err != nil || created || b != a {
 		t.Fatalf("second run must reuse the password: %q %v %v", b, created, err)
+	}
+}
+
+func TestQRText(t *testing.T) {
+	code, err := qr.Encode("https://aaaaaaaaaaaaaaaaaaaaaaaaaa.d.homereach.app", qr.L)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(qrText(code), "\n"), "\n")
+	if want := (code.Size + 4 + 1) / 2; len(lines) != want {
+		t.Fatalf("%d lines, want %d", len(lines), want)
+	}
+	for _, l := range lines {
+		if n := utf8.RuneCountInString(l); n != code.Size+4+len("\x1b[30;47m")+len("\x1b[0m") {
+			t.Fatalf("line of %d runes, want %d modules plus colour codes", n, code.Size+4)
+		}
 	}
 }

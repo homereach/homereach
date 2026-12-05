@@ -108,7 +108,8 @@ func main() {
 			log.Fatalf("%s: no certificates", *caFile)
 		}
 	}
-	cfg.OnOnline = func(host string) { fmt.Printf("online: https://%s → %s\n", host, cfg.Target) }
+	b := &banner{target: cfg.Target}
+	cfg.OnOnline, cfg.OnPublic = b.online, b.public
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
