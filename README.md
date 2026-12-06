@@ -25,13 +25,16 @@ the device). Not done yet: the ESP32 library.
 | `conform`, `cmd/homereach-conform` | [Conformance suite](docs/conformance.md) for device implementations |
 | [`deploy/`](deploy/README.md) | systemd unit and deploy script for a relay on a VM |
 
+## Install
+
+Binaries for Linux, macOS, Windows and the BSDs are on the [releases page](https://github.com/homereach/homereach/releases).
+Or build from source (Go, see `go.mod` for the version): `go build ./cmd/...`.
+
 ## Run your own relay
 
 You need a domain `D` with `connect.D` and `*.D` pointing at the server, and TCP 443 open.
 
 ```sh
-go build ./cmd/homereach-relay
-
 # Gets a Let's Encrypt certificate for connect.D by itself (TLS-ALPN-01, no port 80).
 # Or pass -cert/-key to use your own.
 homereach-relay -domain D -data /var/lib/homereach
@@ -43,8 +46,6 @@ homereach-relay pair -domain D -data /var/lib/homereach
 ## Expose a local web server
 
 ```sh
-go build ./cmd/homereach
-
 homereach 8080                                         # hosted service: approve the code it shows
 homereach 8080 -pair https://connect.D/pair/<token>    # your own relay
 # user: me
