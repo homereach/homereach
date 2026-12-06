@@ -59,3 +59,24 @@ checksum:
 
 changelog:
   use: github
+
+# brew install homereach/tap/homereach. Pushed with a write deploy key on homereach/homebrew-tap.
+homebrew_casks:
+  - name: homereach
+    ids: [homereach]
+    binaries: [homereach]
+    homepage: https://homereach.dev
+    description: Reach your devices from any browser through a relay that can't read the traffic
+    repository:
+      owner: homereach
+      name: homebrew-tap
+      git:
+        url: git@github.com:homereach/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_SSH_KEY }}"
+    # shortcut: unsigned binary, so drop the quarantine flag Gatekeeper would block; sign and notarize to remove this.
+    custom_block: |
+      postflight do
+        if OS.mac?
+          system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/homereach"]
+        end
+      end
