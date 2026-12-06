@@ -190,6 +190,8 @@ Names under `D`: a device ID is always exactly 26 characters of `[a-z2-7]`; no o
 - **Let's Encrypt rate limits**: certs per registered domain per week cap device count. Put `D` on the Public Suffix List early.
 - **Abuse**: a phishing page on one device can get all of `D` flagged by browsers. PSL also helps; relay needs a per-device kill switch.
 - **CT monitoring**: who watches the logs for rogue certs (relay-independent tool? device dashboard?).
+- **Tunnels are enumerable**: every device name is in the CT logs, so anyone can list every tunnel ever paired on `D`, when, which still renew (alive) and which were revoked (unpaired). Probing the relay adds only "online or not": it closes connections for unknown, offline and refused devices on the same path, with the same timing, and only an online device completes a handshake. Unavoidable while each device has its own public certificate (a wildcard would put the key on the relay). A device URL is never a secret: auth stays on by default (§8). Relays SHOULD NOT reveal more, e.g. by answering differently for unknown and offline devices.
+- **Quota exhaustion**: the relay cannot see the device's auth, so rejected requests cost the device's traffic like accepted ones. A relay that cuts devices off at a quota lets anyone who knows the URL take a device down; prefer per-source-address shares or throttling over a hard cut-off.
 
 ## 11. Custom domains (planned extension)
 
