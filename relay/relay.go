@@ -335,6 +335,9 @@ func (r *Relay) handleDevice(c net.Conn) {
 	}
 }
 
+// logoURI is homereach.dev/brand/logo-mark.svg as a data URI.
+const logoURI = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><clipPath id='hn'><path d='M29 15L44 1L35 18Z'/></clipPath><clipPath id='hr'><path d='M32 4Q34 4 36 5.5L58 23Q61 26 61 30V54Q61 61 54 61H10Q3 61 3 54V30Q3 26 6 23L28 5.5Q30 4 32 4Z'/></clipPath></defs><path d='M32 4Q34 4 36 5.5L58 23Q61 26 61 30V54Q61 61 54 61H10Q3 61 3 54V30Q3 26 6 23L28 5.5Q30 4 32 4Z' fill='%234a3a63'/><g clip-path='url(%23hr)'><g transform='translate(11 16) scale(.74)'><path d='M14 62C12 44 14 26 24 15L25 6L31 13C36 14 40 17 44 22L55 35C58 39 56 44 51 44C46 44 42 42 38 41C35 46 36 54 40 62Z' fill='%23ffffff'/><path d='M22 12C8 20 2 42 4 62H12C11 44 13 30 25 17Z' fill='%23f48fb8'/><path d='M23 16C13 24 10 42 12 62H17C15 44 17 30 26 19Z' fill='%239a6fd6'/><path d='M24 9C18 10 14 13 12 17C17 15 21 15 25 16Z' fill='%237cc4f0'/><path d='M29 15L44 1L35 18Z' fill='%23f5b72e'/><g clip-path='url(%23hn)'><path d='M30 13L39 16.5M33 9.5L42 13M36 6L45 9.5' stroke='%23e0952a' stroke-width='1.6' stroke-linecap='round'/></g><circle cx='36' cy='25' r='2.4' fill='%234a3a63'/><circle cx='51' cy='39' r='1.4' fill='%23f48fb8'/><path d='M26 9L27 14L29.5 13Z' fill='%23f48fb8'/></g></g></svg>`
+
 // relayPage borrows the homereach.dev look: same tokens, logo and type.
 const relayPage = `<!doctype html>
 <html lang="{{lang}}">
@@ -342,7 +345,7 @@ const relayPage = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}}</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M4 15 16 5l12 10v12H4z' fill='%232f6f5e'/><circle cx='16' cy='19' r='3.5' fill='white'/></svg>">
+<link rel="icon" href="` + logoURI + `">
 <style>
   :root { --bg: #fbfaf7; --surface: #ffffff; --text: #1d2321; --muted: #5d6662; --line: #e4e1da; --accent: #2f6f5e; --accent-soft: #e6f0ec; }
   @media (prefers-color-scheme: dark) {
@@ -368,7 +371,7 @@ const relayPage = `<!doctype html>
 <div class="wrap">
   <nav>
     <a class="logo" href="https://homereach.dev">
-      <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 15 16 5l12 10v12H4z" fill="var(--accent)"/><circle cx="16" cy="19" r="3.5" fill="var(--bg)"/></svg>
+      <img src="` + logoURI + `" width="24" height="24" alt="">
       Homereach
     </a>
   </nav>
