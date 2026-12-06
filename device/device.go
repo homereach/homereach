@@ -210,11 +210,14 @@ func proxy(target string) http.Handler {
 // targetDown is shown when the tunnel works but the local server does not answer.
 const targetDown = `<!doctype html><meta name="viewport" content="width=device-width"><title>Nobody home</title>
 <style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:0 1em;color:#222;text-align:center}
+:root{--bg:#fbfaf7;--text:#1f1b2a;--accent:#5b3fa8;--code-bg:#f3f1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#14121a;--text:#ece9f2;--accent:#b8a2f2;--code-bg:#221f2c}}
+body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:0 1em;background:var(--bg);color:var(--text);text-align:center}
+a{color:var(--accent)}
 .u{font-size:5em;display:inline-block;animation:trot 1.6s ease-in-out infinite}
 @keyframes trot{50%%{transform:translateY(-.15em) rotate(-6deg)}}
 @media (prefers-reduced-motion:reduce){.u{animation:none}}
-code{background:#eee;padding:0 .2em}
+code{background:var(--code-bg);padding:0 .2em}
 </style>
 <div class="u" aria-hidden="true">🦄</div>
 <h1>The tunnel works. Nobody's home.</h1>

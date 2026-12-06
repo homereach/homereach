@@ -347,9 +347,9 @@ const relayPage = `<!doctype html>
 <title>{{title}}</title>
 <link rel="icon" href="` + logoURI + `">
 <style>
-  :root { --bg: #fbfaf7; --surface: #ffffff; --text: #1d2321; --muted: #5d6662; --line: #e4e1da; --accent: #2f6f5e; --accent-soft: #e6f0ec; }
+  :root { --bg: #fbfaf7; --surface: #ffffff; --text: #1f1b2a; --muted: #5f5a6b; --line: #e6e2ea; --accent: #5b3fa8; --accent-soft: #efeaf8; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #121614; --surface: #1a1f1d; --text: #e8ece9; --muted: #9aa49f; --line: #2b322f; --accent: #6cc3a6; --accent-soft: #1e2d27; }
+    :root { --bg: #14121a; --surface: #1c1925; --text: #ece9f2; --muted: #a39dae; --line: #2e2a38; --accent: #b8a2f2; --accent-soft: #2a2342; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
