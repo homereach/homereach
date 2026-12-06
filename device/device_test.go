@@ -170,4 +170,27 @@ func TestTargetDownPage(t *testing.T) {
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), target) {
 		t.Fatalf("status %d, body %q", w.Code, w.Body.String())
 	}
+	if got := w.Header().Get("X-Robots-Tag"); got != noindex {
+		t.Fatalf("X-Robots-Tag %q", got)
+	}
+}
+
+func TestProxyNoindex(t *testing.T) {
+	for _, own := range []string{"", "all"} {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if own != "" {
+				w.Header().Set("X-Robots-Tag", own)
+			}
+		}))
+		w := httptest.NewRecorder()
+		proxy(strings.TrimPrefix(up.URL, "http://")).ServeHTTP(w, httptest.NewRequest("GET", "https://x/", nil))
+		up.Close()
+		want := own
+		if want == "" {
+			want = noindex
+		}
+		if got := w.Header().Get("X-Robots-Tag"); got != want {
+			t.Fatalf("upstream %q: X-Robots-Tag %q, want %q", own, got, want)
+		}
+	}
 }

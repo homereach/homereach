@@ -440,7 +440,7 @@ func (r *Relay) serveRelayPage(c net.Conn) {
 		body = ""
 	}
 	fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Language: %s\r\nVary: Accept-Language\r\n"+
-		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\nReferrer-Policy: no-referrer\r\n"+
+		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\nReferrer-Policy: no-referrer\r\nX-Robots-Tag: noindex\r\n"+
 		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", t["lang"], len(page), body)
 }
 

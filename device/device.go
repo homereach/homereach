@@ -197,15 +197,26 @@ func proxy(target string) http.Handler {
 			pr.SetURL(u)
 			pr.SetXForwarded() // X-Forwarded-For carries the browser address the relay reported
 		},
+		// Device hostnames are public in Certificate Transparency logs: keep them out of search engines
+		// unless the local server says otherwise.
+		ModifyResponse: func(res *http.Response) error {
+			if res.Header.Get("X-Robots-Tag") == "" {
+				res.Header.Set("X-Robots-Tag", noindex)
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.Printf("local server %s: %v", target, err)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Retry-After", "5")
+			w.Header().Set("X-Robots-Tag", noindex)
 			w.WriteHeader(http.StatusBadGateway)
 			fmt.Fprintf(w, targetDown, html.EscapeString(target))
 		},
 	}
 }
+
+const noindex = "noindex, nofollow"
 
 // targetDown is shown when the tunnel works but the local server does not answer.
 const targetDown = `<!doctype html><meta name="viewport" content="width=device-width"><title>Nobody home</title>
