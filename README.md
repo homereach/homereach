@@ -29,6 +29,8 @@ the device). Not done yet: the ESP32 library.
 
 Binaries for Linux, macOS, Windows and the BSDs are on the [releases page](https://github.com/homereach/homereach/releases).
 On macOS and Linux: `brew install homereach/tap/homereach`.
+Or the install script (Linux, macOS, BSD; checks the SHA-256):
+`curl -fsSL https://github.com/homereach/homereach/releases/latest/download/install.sh | sh`.
 Or build from source (Go, see `go.mod` for the version): `go build ./cmd/...`.
 
 ## Run your own relay

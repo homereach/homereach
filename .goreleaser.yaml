@@ -57,6 +57,11 @@ archives:
 checksum:
   name_template: checksums.txt
 
+release:
+  # So the one-liner can use releases/latest/download/install.sh.
+  extra_files:
+    - glob: ./install.sh
+
 changelog:
   use: github
 
