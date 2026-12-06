@@ -208,11 +208,18 @@ func proxy(target string) http.Handler {
 }
 
 // targetDown is shown when the tunnel works but the local server does not answer.
-const targetDown = `<!doctype html><meta name="viewport" content="width=device-width"><title>Local server not answering</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 1em;color:#222}code{background:#eee;padding:0 .2em}</style>
-<h1>Local server not answering</h1>
-<p>The tunnel is up, but nothing answers at <code>%s</code> on the machine running <code>homereach</code>.</p>
-<p>Start the server there, then <a href="">reload</a>.</p>`
+const targetDown = `<!doctype html><meta name="viewport" content="width=device-width"><title>Nobody home</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:0 1em;color:#222;text-align:center}
+.u{font-size:5em;display:inline-block;animation:trot 1.6s ease-in-out infinite}
+@keyframes trot{50%%{transform:translateY(-.15em) rotate(-6deg)}}
+@media (prefers-reduced-motion:reduce){.u{animation:none}}
+code{background:#eee;padding:0 .2em}
+</style>
+<div class="u" aria-hidden="true">🦄</div>
+<h1>The tunnel works. Nobody's home.</h1>
+<p>Our unicorn galloped all the way here, but nothing answers at <code>%s</code> on the machine running <code>homereach</code>.</p>
+<p>Start the server there, then <a href="">reload</a>. The unicorn will wait.</p>`
 
 func basicAuth(user, pass string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
