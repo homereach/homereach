@@ -214,12 +214,12 @@ const targetDown = `<!doctype html><meta name="viewport" content="width=device-w
 @media (prefers-color-scheme:dark){:root{--bg:#14121a;--text:#ece9f2;--accent:#b8a2f2;--code-bg:#221f2c}}
 body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:12vh auto;padding:0 1em;background:var(--bg);color:var(--text);text-align:center}
 a{color:var(--accent)}
-.u{font-size:5em;display:inline-block;animation:trot 1.6s ease-in-out infinite}
+.u{display:inline-block;animation:trot 1.6s ease-in-out infinite}
 @keyframes trot{50%%{transform:translateY(-.15em) rotate(-6deg)}}
 @media (prefers-reduced-motion:reduce){.u{animation:none}}
 code{background:var(--code-bg);padding:0 .2em}
 </style>
-<div class="u" aria-hidden="true">🦄</div>
+<svg class="u" width="96" height="96" viewBox="0 0 64 64" aria-hidden="true"><defs><clipPath id="hn"><path d="M29 15L44 1L35 18Z"/></clipPath><clipPath id="hr"><path d="M32 4Q34 4 36 5.5L58 23Q61 26 61 30V54Q61 61 54 61H10Q3 61 3 54V30Q3 26 6 23L28 5.5Q30 4 32 4Z"/></clipPath></defs><path d="M32 4Q34 4 36 5.5L58 23Q61 26 61 30V54Q61 61 54 61H10Q3 61 3 54V30Q3 26 6 23L28 5.5Q30 4 32 4Z" fill="#4a3a63"/><g clip-path="url(#hr)"><g transform="translate(11 16) scale(.74)"><path d="M14 62C12 44 14 26 24 15L25 6L31 13C36 14 40 17 44 22L55 35C58 39 56 44 51 44C46 44 42 42 38 41C35 46 36 54 40 62Z" fill="#ffffff"/><path d="M22 12C8 20 2 42 4 62H12C11 44 13 30 25 17Z" fill="#f48fb8"/><path d="M23 16C13 24 10 42 12 62H17C15 44 17 30 26 19Z" fill="#9a6fd6"/><path d="M24 9C18 10 14 13 12 17C17 15 21 15 25 16Z" fill="#7cc4f0"/><path d="M29 15L44 1L35 18Z" fill="#f5b72e"/><g clip-path="url(#hn)"><path d="M30 13L39 16.5M33 9.5L42 13M36 6L45 9.5" stroke="#e0952a" stroke-width="1.6" stroke-linecap="round"/></g><circle cx="36" cy="25" r="2.4" fill="#4a3a63"/><circle cx="51" cy="39" r="1.4" fill="#f48fb8"/><path d="M26 9L27 14L29.5 13Z" fill="#f48fb8"/></g></g></svg>
 <h1>The tunnel works. Nobody's home.</h1>
 <p>Our unicorn galloped all the way here, but nothing answers at <code>%s</code> on the machine running <code>homereach</code>.</p>
 <p>Start the server there, then <a href="">reload</a>. The unicorn will wait.</p>`
