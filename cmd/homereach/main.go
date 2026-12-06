@@ -26,6 +26,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/carlmjohnson/versioninfo"
 	"github.com/homereach/homereach/device"
 )
 
@@ -51,6 +52,7 @@ func main() {
 	fs.Func("block", "refuse browsers from these addresses: comma-separated IPs or CIDRs (repeatable)", prefixes(&cfg.Block))
 	service := fs.String("service", "https://app.homereach.dev", "hosted service that pairs new tunnels by login, when no -pair link is given")
 	caFile := fs.String("relay-ca", "", "PEM file trusted for the relay instead of system roots (testing)")
+	versioninfo.AddFlag(fs)
 
 	args := os.Args[1:]
 	if len(args) > 0 && args[0] == "login" {

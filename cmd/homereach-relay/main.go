@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/carlmjohnson/versioninfo"
 	"github.com/homereach/homereach/relay"
 )
 
@@ -59,6 +60,7 @@ func main() {
 	data := flag.String("data", "data", "state directory")
 	abuse := flag.String("abuse", "", "abuse contact email shown on the connect.D page")
 	deviceCerts := flag.Bool("device-certs", true, "get Let's Encrypt certificates for devices (SPEC §6)")
+	versioninfo.AddFlag(nil)
 	flag.Parse()
 	if *domain == "" || (*certFile == "") != (*keyFile == "") {
 		flag.Usage()

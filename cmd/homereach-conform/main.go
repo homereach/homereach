@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/carlmjohnson/versioninfo"
 	"github.com/homereach/homereach/conform"
 )
 
@@ -20,6 +21,8 @@ func main() {
 		usage()
 	}
 	switch os.Args[1] {
+	case "version", "-version", "--version":
+		fmt.Println(versioninfo.Version)
 	case "relay":
 		relayCmd(os.Args[2:])
 	case "tunnel":
@@ -30,7 +33,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: homereach-conform relay|tunnel [flags]; -h for flags")
+	fmt.Fprintln(os.Stderr, "usage: homereach-conform relay|tunnel|version [flags]; -h for flags")
 	os.Exit(2)
 }
 
