@@ -53,6 +53,10 @@ func main() {
 	caFile := fs.String("relay-ca", "", "PEM file trusted for the relay instead of system roots (testing)")
 
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "login" {
+		fmt.Println("There is no separate login: run `homereach <port>` (add -name NAME for another tunnel). An unpaired\ntunnel shows a code to approve at https://app.homereach.dev/activate, then goes online.")
+		return
+	}
 	showPassword := len(args) > 0 && args[0] == "password"
 	if showPassword {
 		args = args[1:]
